@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import { read, write, utils } from 'xlsx';
 import { 
@@ -39,7 +39,16 @@ import {
   Phone,
   Mail,
   MapPin,
-  MessageCircle
+  MessageCircle,
+  Search,
+  ArrowDown,
+  Radio,
+  Pause,
+  Play,
+  Clock,
+  CheckCheck,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 import { Key, Copy, Trash2, Code, Library, Webhook, TerminalSquare, FileCode2, MessageSquareDashed, GitMerge, ArrowRightLeft, Route, Inbox, CheckSquare, Archive, ArrowLeft } from 'lucide-react';
 import apiClient from './services/api';
@@ -194,6 +203,27 @@ export default function App() {
   const [selectedMessageKeys, setSelectedMessageKeys] = useState<string[]>([]);
   const [isThreadSelectMode, setIsThreadSelectMode] = useState(false);
   const [selectedThreadMsisdns, setSelectedThreadMsisdns] = useState<string[]>([]);
+
+  // Live Broadcast Presenter Controls & Service Health State
+  const [inboxSearch, setInboxSearch] = useState('');
+  const [inboxFilter, setInboxFilter] = useState<'all' | 'unread' | 'today'>('all');
+  const [inboxViewMode, setInboxViewMode] = useState<'threads' | 'live_feed'>('threads');
+  const [inboxAutoScroll, setInboxAutoScroll] = useState(true);
+  const [inboxPaused, setInboxPaused] = useState(false);
+  const [inboxVisibleThreads, setInboxVisibleThreads] = useState(50);
+  const [inboxVisibleFeed, setInboxVisibleFeed] = useState(50);
+  const [inboxFetchLimit, setInboxFetchLimit] = useState(300);
+  const [inboxHasMoreServer, setInboxHasMoreServer] = useState(false);
+  const [inboxHealth, setInboxHealth] = useState<{
+    status: 'connected' | 'syncing' | 'error';
+    lastSync: Date | null;
+    latencyMs: number | null;
+    unreadCount: number;
+    errorMsg?: string;
+  }>({ status: 'syncing', lastSync: null, latencyMs: null, unreadCount: 0 });
+  const inboxInFlightRef = useRef(false);
+  const chatScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const liveFeedScrollContainerRef = useRef<HTMLDivElement | null>(null);
   
   // Auth Form State
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -689,31 +719,71 @@ export default function App() {
     }
   }, [wizTemplate]);
 
+  // Callable Live Inbox Fetcher with Service Health, Latency Tracking & Overlap Guard
+  const fetchInboxMessages = useCallback(async (isManual = false) => {
+    if (!token || (inboxInFlightRef.current && !isManual)) return;
+    inboxInFlightRef.current = true;
+    const reqStart = performance.now();
+    if (isManual) {
+      setInboxHealth(prev => ({ ...prev, status: 'syncing' }));
+    }
+    try {
+      const res = await apiClient.get(`/shortcodes/threads?limit=${inboxFetchLimit}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const clientLatency = Math.round(performance.now() - reqStart);
+      if (res.data && res.data.threads) {
+        setThreadedConversations(res.data.threads);
+        const meta = res.data.meta || {};
+        setInboxHasMoreServer(!!meta.has_more);
+        setInboxHealth({
+          status: 'connected',
+          lastSync: new Date(),
+          latencyMs: typeof meta.latency_ms === 'number' ? Math.round(meta.latency_ms) : clientLatency,
+          unreadCount: typeof meta.unread_count === 'number' ? meta.unread_count : 0,
+        });
+        if (isManual) {
+          toast.success('Inbox synced with SMS gateway');
+        }
+      }
+    } catch (e: any) {
+      console.error("Live Inbox Polling Failed", e);
+      setInboxHealth(prev => ({
+        ...prev,
+        status: 'error',
+        errorMsg: e?.response?.data?.message || e?.message || 'Gateway unreachable'
+      }));
+      if (isManual) {
+        toast.error('Gateway sync failed — check connection');
+      }
+    } finally {
+      inboxInFlightRef.current = false;
+    }
+  }, [token, inboxFetchLimit]);
+
   // Live polling for Shortcode Inbox (Radio Station Live Feed)
   useEffect(() => {
     let interval: any;
-    if (currentPage === 'inbox' && token) { // Changed 'shortcodes' to 'inbox' so it polls on the correct page!
-      // Initial fetch immediately
-      const fetchInbox = async () => {
-        try {
-          const res = await apiClient.get('/shortcodes/threads', {
-            headers: { Authorization: `Bearer ${token}` }
-          });
-          if (res.data.threads) {
-            setThreadedConversations(res.data.threads);
-          }
-        } catch (e) {
-          console.error("Live Inbox Polling Failed", e);
-        }
-      };
-      fetchInbox();
-      
-      interval = setInterval(fetchInbox, 3000);
+    if (currentPage === 'inbox' && token) {
+      fetchInboxMessages(false);
+      if (!inboxPaused) {
+        interval = setInterval(() => fetchInboxMessages(false), 3000);
+      }
     }
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [currentPage, token]);
+  }, [currentPage, token, inboxPaused, fetchInboxMessages]);
+
+  // Auto-scroll active chat or live broadcast feed when new messages arrive
+  useEffect(() => {
+    if (currentPage !== 'inbox' || !inboxAutoScroll) return;
+    if (inboxViewMode === 'threads' && selectedChatId && chatScrollContainerRef.current) {
+      chatScrollContainerRef.current.scrollTop = chatScrollContainerRef.current.scrollHeight;
+    } else if (inboxViewMode === 'live_feed' && liveFeedScrollContainerRef.current) {
+      liveFeedScrollContainerRef.current.scrollTop = 0;
+    }
+  }, [inboxChats, selectedChatId, inboxViewMode, inboxAutoScroll, currentPage]);
 
   useEffect(() => {
     if (currentPage === 'developer' && token) {
@@ -770,9 +840,24 @@ const getChatDateHeader = (timestampStr: string) => {
   }
 };
 
+  // Relative time helper for live on-air readability
+  const getRelativeTimeLabel = (timestampStr: string) => {
+    const d = parseSafeDate(timestampStr);
+    const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (diffSec < 60) return diffSec < 10 ? 'Just now' : `${diffSec}s ago`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    return `${Math.floor(diffHr / 24)}d ago`;
+  };
+
   // Sync threadedConversations to inboxChats UI state
   useEffect(() => {
     if (!threadedConversations || Object.keys(threadedConversations).length === 0) return;
+
+    const now = new Date();
+    const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     
     const mappedChats = Object.keys(threadedConversations).map(msisdn => {
       const msgs = threadedConversations[msisdn];
@@ -787,10 +872,17 @@ const getChatDateHeader = (timestampStr: string) => {
           id: m.id,
           type: m.type,
           dir: m.direction === 'INCOMING' ? 'in' : 'out',
+          msisdn: msisdn,
+          senderName: m.sender_name || null,
+          shortcode: m.shortcode || '20606',
           text: m.message,
           timestamp: rawTs,
           time: safeD.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timeWithSeconds: safeD.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          relativeTime: getRelativeTimeLabel(rawTs),
           dateHeader: getChatDateHeader(rawTs),
+          isRead: m.direction === 'INCOMING' ? m.is_read !== false : true,
+          isToday: safeD.getTime() >= startOfTodayMs,
           is_archived: !!m.is_archived,
         };
       });
@@ -798,24 +890,33 @@ const getChatDateHeader = (timestampStr: string) => {
       // Sort history strictly chronologically (oldest first, newest last)
       history.sort((a: any, b: any) => parseSafeDate(a.timestamp).getTime() - parseSafeDate(b.timestamp).getTime());
       
-      // Find the shortcode_id from an incoming message in this thread
-      const incomingMsg = msgs.find((m: any) => m.shortcode_id);
+      const incomingMsg = msgs.find((m: any) => m.shortcode_id || m.shortcode);
       const shortcode_id = incomingMsg ? incomingMsg.shortcode_id : null;
+      const shortcode = incomingMsg?.shortcode || '20606';
+      const namedMsg = msgs.find((m: any) => m.sender_name);
+      const senderName = namedMsg ? namedMsg.sender_name : null;
 
-      // Find if there is any unread incoming message
-      const hasUnread = msgs.some((m: any) => m.direction === 'INCOMING' && m.is_read === false);
+      const unreadCount = msgs.filter((m: any) => m.direction === 'INCOMING' && m.is_read === false && !m.is_archived).length;
+      const hasUnread = unreadCount > 0;
       const hasActive = history.length === 0 || history.some((h: any) => !h.is_archived);
       const hasArchived = history.some((h: any) => h.is_archived === true);
+      const lastDateObj = parseSafeDate(lastTimestamp);
 
       return {
         id: msisdn,
         msisdn: msisdn,
+        senderName: senderName,
         shortcode_id: shortcode_id,
+        shortcode: shortcode,
         lastTimestamp: lastTimestamp,
         dateHeader: dateHeader,
-        time: parseSafeDate(lastTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        time: lastDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timeWithSeconds: lastDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        relativeTime: getRelativeTimeLabel(lastTimestamp),
+        isToday: lastDateObj.getTime() >= startOfTodayMs,
         lastMessage: lastMsg?.message || '',
         unread: hasUnread,
+        unreadCount: unreadCount,
         hasActive: hasActive,
         hasArchived: hasArchived,
         history: history
@@ -8142,562 +8243,1002 @@ System.out.println(response.body());`}</pre>
                     </div>
                   )}
 
-                  {/* III.Z TWO-WAY SMS INBOX */}
-                  {currentPage === 'inbox' && (
-                    <div className="h-[78vh] flex bg-slate-900/60 backdrop-blur-2xl border border-indigo-500/20 rounded-3xl overflow-hidden animate-fade-in-up shadow-[0_16px_50px_rgba(0,0,0,0.7),0_0_35px_rgba(99,102,241,0.1)]">
-                      {/* Left Pane - Chats List */}
-                      <div className={`w-full md:w-80 border-r border-slate-800/80 flex flex-col bg-slate-950/60 ${selectedChatId ? 'hidden md:flex' : 'flex'}`}>
-                        <div className="p-4 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-                          <div className="flex items-center justify-between mb-3.5">
-                            <h3 className="text-white font-black tracking-wide text-sm flex items-center gap-2">
-                              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-500 to-violet-600 flex items-center justify-center shadow-md shadow-indigo-500/30">
-                                <Inbox className="w-4 h-4 text-white" />
+                  {/* III.Z TWO-WAY SMS INBOX & LIVE BROADCAST CONSOLE */}
+                  {currentPage === 'inbox' && (() => {
+                    const searchLower = inboxSearch.trim().toLowerCase();
+                    const baseTabChats = inboxChats.filter(chat => inboxTab === 'archived' ? chat.hasArchived : chat.hasActive);
+                    const totalUnreadThreads = baseTabChats.filter(c => c.unread).length;
+                    const totalUnreadMessages = baseTabChats.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
+
+                    const filteredChats = baseTabChats.filter(chat => {
+                      if (inboxFilter === 'unread' && !chat.unread) return false;
+                      if (inboxFilter === 'today' && !chat.isToday) return false;
+                      if (!searchLower) return true;
+                      return (
+                        String(chat.msisdn || '').toLowerCase().includes(searchLower) ||
+                        String(chat.senderName || '').toLowerCase().includes(searchLower) ||
+                        String(chat.lastMessage || '').toLowerCase().includes(searchLower) ||
+                        (chat.history || []).some((m: any) => String(m.text || '').toLowerCase().includes(searchLower))
+                      );
+                    });
+
+                    const visibleChats = filteredChats.slice(0, inboxVisibleThreads);
+
+                    // Build flat chronological Live Broadcast Feed (newest first) for On-Air Presenters
+                    const liveFeedMessages = baseTabChats
+                      .flatMap(chat =>
+                        (chat.history || [])
+                          .filter((m: any) => m.dir === 'in' && (inboxTab === 'archived' ? m.is_archived : !m.is_archived))
+                          .map((m: any) => ({
+                            ...m,
+                            msisdn: chat.msisdn,
+                            senderName: m.senderName || chat.senderName,
+                            shortcode: m.shortcode || chat.shortcode || '20606',
+                            shortcode_id: chat.shortcode_id
+                          }))
+                      )
+                      .filter((m: any) => {
+                        if (inboxFilter === 'unread' && m.isRead) return false;
+                        if (inboxFilter === 'today' && !m.isToday) return false;
+                        if (!searchLower) return true;
+                        return (
+                          String(m.msisdn || '').toLowerCase().includes(searchLower) ||
+                          String(m.senderName || '').toLowerCase().includes(searchLower) ||
+                          String(m.text || '').toLowerCase().includes(searchLower)
+                        );
+                      })
+                      .sort((a: any, b: any) => parseSafeDate(b.timestamp).getTime() - parseSafeDate(a.timestamp).getTime());
+
+                    const visibleLiveFeed = liveFeedMessages.slice(0, inboxVisibleFeed);
+
+                    const markThreadRead = async (msisdn: string) => {
+                      setInboxChats(prev => prev.map(c =>
+                        c.msisdn === msisdn
+                          ? {
+                              ...c,
+                              unread: false,
+                              unreadCount: 0,
+                              history: (c.history || []).map((h: any) => h.dir === 'in' ? { ...h, isRead: true } : h)
+                            }
+                          : c
+                      ));
+                      try {
+                        await apiClient.post('/shortcodes/read', { msisdn });
+                      } catch (e) {
+                        console.error('Failed to mark thread as read', e);
+                      }
+                    };
+
+                    return (
+                      <div className="h-[80vh] flex flex-col bg-slate-900/60 backdrop-blur-2xl border border-indigo-500/20 rounded-3xl overflow-hidden animate-fade-in-up shadow-[0_16px_50px_rgba(0,0,0,0.7),0_0_35px_rgba(99,102,241,0.1)]">
+                        {/* TOP PRESENTER SERVICE HEALTH & BROADCAST CONTROL BAR */}
+                        <div className="px-4 py-2.5 border-b border-slate-800/90 bg-slate-950/95 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                          {/* Left: Gateway Live Status Pill & Latency */}
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-extrabold border ${
+                              inboxHealth.status === 'connected'
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : inboxHealth.status === 'syncing'
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                  : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                            }`}>
+                              {inboxHealth.status === 'error' ? (
+                                <WifiOff className="w-3.5 h-3.5 text-rose-400" />
+                              ) : (
+                                <Wifi className={`w-3.5 h-3.5 ${inboxHealth.status === 'syncing' ? 'text-amber-400 animate-pulse' : 'text-emerald-400'}`} />
+                              )}
+                              <span>
+                                {inboxPaused
+                                  ? 'FEED PAUSED'
+                                  : inboxHealth.status === 'connected'
+                                    ? 'GATEWAY LIVE'
+                                    : inboxHealth.status === 'syncing'
+                                      ? 'SYNCING...'
+                                      : 'DISCONNECTED'}
+                              </span>
+                              {inboxHealth.latencyMs !== null && inboxHealth.status === 'connected' && (
+                                <span className="text-[10px] font-mono opacity-80">• {inboxHealth.latencyMs}ms</span>
+                              )}
+                            </div>
+
+                            {inboxHealth.lastSync && (
+                              <span className="text-[11px] text-slate-400 font-mono hidden sm:inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-slate-500" />
+                                Synced {inboxHealth.lastSync.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                              </span>
+                            )}
+
+                            {totalUnreadMessages > 0 && (
+                              <span className="px-2.5 py-0.5 rounded-full bg-indigo-600/30 border border-indigo-400/40 text-indigo-200 text-[11px] font-extrabold">
+                                {totalUnreadMessages} Unread SMS
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Right: View Mode Switcher + Presenter Controls */}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {/* View Switcher: Threads vs Live Broadcast Stream */}
+                            <div className="flex bg-slate-900 rounded-xl p-0.5 border border-slate-800">
+                              <button
+                                onClick={() => setInboxViewMode('threads')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 ${
+                                  inboxViewMode === 'threads' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                                }`}
+                                title="Two-Way Threaded Conversations"
+                              >
+                                <Inbox className="w-3 h-3" />
+                                <span>Threads</span>
+                              </button>
+                              <button
+                                onClick={() => setInboxViewMode('live_feed')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 ${
+                                  inboxViewMode === 'live_feed' ? 'bg-gradient-to-r from-rose-600 to-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                                }`}
+                                title="On-Air Live Broadcast Stream (All Incoming Messages)"
+                              >
+                                <Radio className="w-3 h-3" />
+                                <span>Live Broadcast Feed</span>
+                              </button>
+                            </div>
+
+                            {/* Auto-Scroll Toggle */}
+                            <button
+                              onClick={() => setInboxAutoScroll(prev => !prev)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all flex items-center gap-1 ${
+                                inboxAutoScroll
+                                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                              }`}
+                              title="Toggle Auto-Scroll on New Messages"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                              <span className="hidden sm:inline">Auto-Scroll: {inboxAutoScroll ? 'ON' : 'OFF'}</span>
+                            </button>
+
+                            {/* Pause / Resume Live Polling */}
+                            <button
+                              onClick={() => setInboxPaused(prev => !prev)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all flex items-center gap-1 ${
+                                inboxPaused
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+                              }`}
+                              title={inboxPaused ? 'Resume 3s Live Polling' : 'Pause Live Updates While Reading On Air'}
+                            >
+                              {inboxPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                              <span className="hidden sm:inline">{inboxPaused ? 'Resume' : 'Pause'}</span>
+                            </button>
+
+                            {/* Manual Refresh Button */}
+                            <button
+                              onClick={() => fetchInboxMessages(true)}
+                              className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/40 transition-all flex items-center gap-1 shadow-sm"
+                              title="Force Refresh Messages Now"
+                            >
+                              <RefreshCw className={`w-3 h-3 ${inboxHealth.status === 'syncing' ? 'animate-spin' : ''}`} />
+                              <span>Refresh</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* MAIN BODY: LIVE BROADCAST FEED OR TWO-WAY THREADS */}
+                        {inboxViewMode === 'live_feed' ? (
+                          <div className="flex-1 flex flex-col min-h-0 bg-slate-950">
+                            {/* Live Feed Search & Filter Toolbar */}
+                            <div className="p-3.5 border-b border-slate-800/80 bg-slate-900/50 flex flex-wrap items-center gap-3 shrink-0">
+                              <div className="relative flex-1 min-w-[200px]">
+                                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="text"
+                                  value={inboxSearch}
+                                  onChange={(e) => { setInboxSearch(e.target.value); setInboxVisibleFeed(50); }}
+                                  placeholder="Search live messages by sender number, name, or keyword..."
+                                  className="w-full pl-9 pr-8 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 outline-none"
+                                />
+                                {inboxSearch && (
+                                  <button onClick={() => setInboxSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
-                              <span className="bg-gradient-to-r from-indigo-200 via-white to-pink-200 bg-clip-text text-transparent">Shortcode Messenger</span>
-                            </h3>
-                            <button
-                              onClick={() => {
-                                if (isThreadSelectMode) {
-                                  setIsThreadSelectMode(false);
-                                  setSelectedThreadMsisdns([]);
-                                } else {
-                                  setIsThreadSelectMode(true);
-                                }
-                              }}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${isThreadSelectMode ? 'bg-indigo-600 text-white border-indigo-400 shadow-md shadow-indigo-500/30' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/25 hover:border-indigo-400 font-bold'}`}
-                              title="Toggle Multi-Select Conversations"
-                            >
-                              <CheckSquare className="w-3.5 h-3.5" />
-                              <span>{isThreadSelectMode ? 'Cancel' : 'Select'}</span>
-                            </button>
-                          </div>
-                          {/* Inbox Tabs: Active vs Archived */}
-                          <div className="flex bg-slate-900/90 rounded-xl p-1 border border-slate-800 shadow-inner">
-                            <button
-                              onClick={() => {
-                                setInboxTab('active');
-                                setSelectedMessageKeys([]);
-                                setSelectedThreadMsisdns([]);
-                              }}
-                              className={`flex-1 py-1.5 text-xs font-extrabold rounded-lg transition-all ${inboxTab === 'active' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30' : 'text-gray-400 hover:text-white'}`}
-                            >
-                              Active
-                            </button>
-                            <button
-                              onClick={() => {
-                                setInboxTab('archived');
-                                setSelectedMessageKeys([]);
-                                setSelectedThreadMsisdns([]);
-                              }}
-                              className={`flex-1 py-1.5 text-xs font-extrabold rounded-lg transition-all ${inboxTab === 'archived' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30' : 'text-gray-400 hover:text-white'}`}
-                            >
-                              Archived
-                            </button>
-                          </div>
-                        </div>
+                              <div className="flex items-center gap-1.5">
+                                {(['all', 'unread', 'today'] as const).map(f => (
+                                  <button
+                                    key={f}
+                                    onClick={() => { setInboxFilter(f); setInboxVisibleFeed(50); }}
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold capitalize border transition-all ${
+                                      inboxFilter === f
+                                        ? 'bg-indigo-600 text-white border-indigo-400'
+                                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                                    }`}
+                                  >
+                                    {f === 'unread' ? `Unread (${totalUnreadMessages})` : f}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
 
-                        <div className="flex-1 overflow-y-auto overflow-x-hidden">
-                          {(() => {
-                            const filteredChats = inboxChats.filter(chat => inboxTab === 'archived' ? chat.hasArchived : chat.hasActive);
-                            
-                            // Group sidebar chats into date sections
-                            const chatsByDate: { dateHeader: string; chats: any[] }[] = [];
-                            filteredChats.forEach(chat => {
-                              const header = chat.dateHeader || 'Today';
-                              const lastGroup = chatsByDate[chatsByDate.length - 1];
-                              if (lastGroup && lastGroup.dateHeader === header) {
-                                lastGroup.chats.push(chat);
-                              } else {
-                                chatsByDate.push({ dateHeader: header, chats: [chat] });
-                              }
-                            });
-
-                            return (
-                              <>
-                                {/* Floating Thread Toolbar in Select Mode */}
-                                {isThreadSelectMode && (
-                                  <div className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-indigo-500/40 p-3 shadow-xl flex items-center justify-between text-xs">
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        onClick={() => {
-                                          const allMsisdns = filteredChats.map(c => c.msisdn);
-                                          if (selectedThreadMsisdns.length === allMsisdns.length) {
-                                            setSelectedThreadMsisdns([]);
-                                          } else {
-                                            setSelectedThreadMsisdns(allMsisdns);
-                                          }
-                                        }}
-                                        className="text-[11px] font-extrabold text-indigo-300 hover:underline"
-                                      >
-                                        {selectedThreadMsisdns.length === filteredChats.length ? 'Deselect All' : 'Select All'}
-                                      </button>
-                                      <span className="text-[10px] text-indigo-200 font-bold">
-                                        ({selectedThreadMsisdns.length}/{filteredChats.length})
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        disabled={selectedThreadMsisdns.length === 0}
-                                        onClick={() => handleBulkManageThreads(inboxTab === 'archived' ? 'unarchive' : 'archive')}
-                                        className="p-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-30 transition-all shadow-sm"
-                                        title={inboxTab === 'archived' ? "Unarchive Selected Conversations" : "Archive Selected Conversations"}
-                                      >
-                                        <Archive className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        disabled={selectedThreadMsisdns.length === 0}
-                                        onClick={() => handleBulkManageThreads('delete')}
-                                        className="p-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-30 transition-all shadow-sm"
-                                        title="Delete Selected Conversations"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-
-                                {filteredChats.length === 0 ? (
-                                  <div className="p-8 text-center text-gray-500 text-xs font-medium">
-                                    No {inboxTab} conversations found.
-                                  </div>
-                                ) : (
-                                  chatsByDate.map((group, gIdx) => (
-                                    <div key={gIdx}>
-                                      {/* Date Section Header Badge in Conversation List */}
-                                      <div className="sticky top-0 bg-slate-950/90 backdrop-blur-md px-4 py-1.5 text-[10px] font-extrabold text-indigo-300 border-y border-slate-800/60 uppercase tracking-wider flex items-center gap-1.5 z-10 shadow-sm">
-                                        <Calendar className="w-3 h-3 text-indigo-400" />
-                                        <span>{group.dateHeader}</span>
-                                      </div>
-
-                                      {group.chats.map(chat => {
-                                        const isThreadSelected = selectedThreadMsisdns.includes(chat.msisdn);
-
-                                        return (
-                                          <div
-                                            key={chat.id}
-                                            className={`w-full p-3.5 flex items-center gap-3 border-b border-slate-800/40 transition-all text-left group relative ${isThreadSelected ? 'bg-indigo-600/20 border-l-2 border-l-indigo-400' : selectedChatId === chat.id ? 'bg-indigo-600/10 border-l-2 border-l-indigo-500' : 'hover:bg-slate-800/40'}`}
-                                          >
-                                            {/* Thread Multi-Select Checkbox */}
-                                            {isThreadSelectMode && (
-                                              <button
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  setSelectedThreadMsisdns(prev => 
-                                                    prev.includes(chat.msisdn) ? prev.filter(m => m !== chat.msisdn) : [...prev, chat.msisdn]
-                                                  );
-                                                }}
-                                                className={`w-4 h-4 rounded border flex items-center justify-center transition-all shrink-0 ${isThreadSelected ? 'bg-indigo-600 border-indigo-500 text-white' : 'border-slate-700 bg-slate-900 hover:border-slate-500'}`}
-                                              >
-                                                {isThreadSelected && <CheckSquare className="w-3 h-3" />}
-                                              </button>
-                                            )}
-
-                                            {/* Main Card Body Clickable */}
-                                            <div
-                                              onClick={async () => {
-                                                if (isThreadSelectMode) {
-                                                  setSelectedThreadMsisdns(prev => 
-                                                    prev.includes(chat.msisdn) ? prev.filter(m => m !== chat.msisdn) : [...prev, chat.msisdn]
-                                                  );
-                                                  return;
-                                                }
-
-                                                setSelectedChatId(chat.id);
-                                                setSelectedMessageKeys([]);
-                                                if (chat.unread) {
-                                                  setInboxChats(prev => prev.map(c => c.id === chat.id ? { ...c, unread: false } : c));
-                                                  try {
-                                                    await apiClient.post('/shortcodes/read', { msisdn: chat.msisdn });
-                                                  } catch (e) {
-                                                    console.error('Failed to mark thread as read', e);
-                                                  }
-                                                }
-                                              }}
-                                              className="flex-1 flex items-center gap-3 min-w-0 cursor-pointer"
-                                            >
-                                              <div className="w-9 h-9 rounded-full bg-indigo-500/20 flex items-center justify-center shrink-0 border border-indigo-500/30">
-                                                <User className="w-4 h-4 text-indigo-300" />
-                                              </div>
-                                              <div className="flex-1 min-w-0">
-                                                <div className="flex justify-between items-center mb-0.5">
-                                                  <h4 className={`text-xs truncate ${chat.unread ? 'text-white font-extrabold' : 'text-gray-300 font-bold'}`}>{chat.msisdn}</h4>
-                                                  <span className="text-[9px] text-gray-500">{chat.time}</span>
-                                                </div>
-                                                <p className={`text-[11px] truncate ${chat.unread ? 'text-indigo-300 font-semibold' : 'text-gray-400'}`}>{chat.lastMessage}</p>
-                                              </div>
-                                              {chat.unread && (
-                                                <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 flex shrink-0 shadow-[0_0_8px_rgba(99,102,241,0.8)]"></div>
-                                              )}
-                                            </div>
-
-                                            {/* Direct Thread Actions on Hover/Touch */}
-                                            {!isThreadSelectMode && (
-                                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                                                <button
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleManageThread(chat.msisdn, inboxTab === 'archived' ? 'unarchive' : 'archive');
-                                                  }}
-                                                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-indigo-950/80 text-gray-400 hover:text-indigo-300 border border-slate-800 transition-all"
-                                                  title={inboxTab === 'archived' ? 'Unarchive thread' : 'Archive thread'}
-                                                >
-                                                  <Archive className="w-3.5 h-3.5" />
-                                                </button>
-                                                <button
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleManageThread(chat.msisdn, 'delete');
-                                                  }}
-                                                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/80 text-gray-400 hover:text-rose-400 border border-slate-800 transition-all"
-                                                  title="Delete thread"
-                                                >
-                                                  <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ))
-                                )}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      </div>
-
-                      {/* Right Pane - Chat View */}
-                      <div className={`flex-1 flex flex-col bg-slate-950 relative ${selectedChatId ? 'flex' : 'hidden md:flex'}`}>
-                        {selectedChatId ? (
-                          (() => {
-                            const currentChat = inboxChats.find(c => c.id === selectedChatId);
-                            const visibleHistory = currentChat?.history?.filter((m: any) => inboxTab === 'archived' ? m.is_archived : !m.is_archived) || [];
-                            
-                            // Group message history into clean date sections
-                            const historyByDate: { dateHeader: string; messages: any[] }[] = [];
-                            visibleHistory.forEach((msg: any) => {
-                              const header = msg.dateHeader || 'Today';
-                              const lastGroup = historyByDate[historyByDate.length - 1];
-                              if (lastGroup && lastGroup.dateHeader === header) {
-                                lastGroup.messages.push(msg);
-                              } else {
-                                historyByDate.push({ dateHeader: header, messages: [msg] });
-                              }
-                            });
-
-                            return (
-                              <>
-                                {/* Chat Header with Actions */}
-                                <div className="h-16 border-b border-slate-800/80 bg-slate-900/40 flex items-center justify-between px-4 md:px-6 shrink-0">
-                                  <div className="flex items-center gap-3">
-                                    {/* Back / Close button for mobile and desktop */}
-                                    <button
-                                      onClick={() => {
-                                        setSelectedChatId(null);
-                                        setSelectedMessageKeys([]);
-                                      }}
-                                      className="p-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-gray-400 hover:text-white transition-all flex items-center gap-1.5 font-bold text-xs shadow-sm"
-                                      title="Close active chat (or press Esc)"
-                                    >
-                                      <ArrowLeft className="w-4 h-4 text-indigo-400" />
-                                      <span className="text-xs">Close</span>
-                                    </button>
-
-                                    <div className="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center border border-indigo-500/30 shrink-0">
-                                      <User className="w-5 h-5 text-indigo-300" />
-                                    </div>
-                                    <div>
-                                      <h3 className="text-white font-bold">{currentChat?.msisdn}</h3>
-                                      <span className="text-[10px] text-emerald-400 flex items-center gap-1">
-                                        <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div> Active Session
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center gap-2">
-                                    {/* Bulk Selection Toggle */}
-                                    <button
-                                      onClick={() => {
-                                        if (isBulkSelectMode) {
-                                          setIsBulkSelectMode(false);
-                                          setSelectedMessageKeys([]);
-                                        } else {
-                                          setIsBulkSelectMode(true);
-                                          // Select all visible messages in current chat by default
-                                          const visibleKeys = visibleHistory.map((m: any) => `${m.type}_${m.id}`);
-                                          setSelectedMessageKeys(visibleKeys);
-                                        }
-                                      }}
-                                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${isBulkSelectMode ? 'bg-indigo-600 text-white border-indigo-500 shadow-md' : 'bg-slate-900/80 text-gray-400 border-slate-800 hover:text-white'}`}
-                                      title="Toggle Multi-Select Mode"
-                                    >
-                                      <CheckSquare className="w-3.5 h-3.5" />
-                                      <span>{isBulkSelectMode ? 'Cancel Select' : 'Select Messages'}</span>
-                                    </button>
-
-                                    {/* Thread Archive */}
-                                    <button
-                                      onClick={() => currentChat && handleManageThread(currentChat.msisdn, inboxTab === 'archived' ? 'unarchive' : 'archive')}
-                                      className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-gray-400 hover:text-indigo-300 border border-slate-800 transition-all"
-                                      title={inboxTab === 'archived' ? "Unarchive Thread" : "Archive Thread"}
-                                    >
-                                      <Archive className="w-4 h-4" />
-                                    </button>
-
-                                    {/* Thread Delete */}
-                                    <button
-                                      onClick={() => currentChat && handleManageThread(currentChat.msisdn, 'delete')}
-                                      className="p-2 rounded-xl bg-slate-900/80 hover:bg-rose-950/60 text-gray-400 hover:text-rose-400 border border-slate-800 transition-all"
-                                      title="Delete Thread"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                  </div>
+                            {/* Live Broadcast Stream List */}
+                            <div ref={liveFeedScrollContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3">
+                              {visibleLiveFeed.length === 0 ? (
+                                <div className="p-12 text-center text-slate-500 text-sm">
+                                  No incoming broadcast messages match your filter.
                                 </div>
-
-                                {/* Floating Bulk Action Bar */}
-                                {(selectedMessageKeys.length > 0 || isBulkSelectMode) && (
-                                  <div className="bg-slate-900/95 border border-indigo-500/40 rounded-xl px-5 py-2.5 flex items-center justify-between mx-6 my-3 animate-fade-in shadow-2xl z-20 backdrop-blur-md">
-                                    <div className="flex items-center gap-3">
-                                      <span className="text-xs text-indigo-200 font-bold">
-                                        {selectedMessageKeys.length} / {visibleHistory.length} selected
-                                      </span>
-                                      <button
-                                        onClick={() => {
-                                          if (selectedMessageKeys.length === visibleHistory.length) {
-                                            setSelectedMessageKeys([]);
-                                          } else {
-                                            setSelectedMessageKeys(visibleHistory.map((m: any) => `${m.type}_${m.id}`));
-                                          }
-                                        }}
-                                        className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded-lg text-[11px] font-bold transition-all border border-slate-700"
-                                      >
-                                        {selectedMessageKeys.length === visibleHistory.length ? 'Deselect All' : 'Select All'}
-                                      </button>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        disabled={selectedMessageKeys.length === 0}
-                                        onClick={() => handleBulkActionMessages(inboxTab === 'archived' ? 'unarchive' : 'archive')}
-                                        className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow-md"
-                                      >
-                                        <Archive className="w-3.5 h-3.5" />
-                                        <span>{inboxTab === 'archived' ? 'Unarchive Selected' : 'Archive Selected'}</span>
-                                      </button>
-                                      <button
-                                        disabled={selectedMessageKeys.length === 0}
-                                        onClick={() => handleBulkActionMessages('delete')}
-                                        className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow-md"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        <span>Delete Selected</span>
-                                      </button>
-                                      <button
-                                        onClick={() => {
-                                          setSelectedMessageKeys([]);
-                                          setIsBulkSelectMode(false);
-                                        }}
-                                        className="px-2.5 py-1.5 text-gray-400 hover:text-white text-xs font-bold transition-colors"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Chat Messages Grouped by Date Section */}
-                                <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                                  {historyByDate.map((group, groupIdx) => (
-                                    <div key={groupIdx} className="space-y-4">
-                                      {/* Date Section Chip */}
-                                      <div className="flex items-center justify-center my-4">
-                                        <div className="bg-slate-900/90 text-indigo-300 text-[11px] font-extrabold px-4 py-1.5 rounded-full border border-indigo-500/30 shadow-md tracking-wider uppercase">
-                                          {group.dateHeader}
+                              ) : (
+                                <>
+                                  {visibleLiveFeed.map((msg: any) => (
+                                    <div
+                                      key={`${msg.type}_${msg.id}`}
+                                      className={`p-4 rounded-2xl border transition-all ${
+                                        !msg.isRead
+                                          ? 'bg-indigo-950/35 border-indigo-500/50 shadow-[0_0_20px_rgba(99,102,241,0.12)]'
+                                          : 'bg-slate-900/50 border-slate-800/80 opacity-85 hover:opacity-100'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${
+                                            !msg.isRead
+                                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                              : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                          }`}>
+                                            {!msg.isRead ? 'NEW • UNREAD' : 'READ'}
+                                          </span>
+                                          <span className="px-2.5 py-0.5 rounded-md bg-slate-800 text-indigo-200 font-mono text-xs font-extrabold border border-slate-700">
+                                            {msg.senderName ? `${msg.senderName} (${msg.msisdn})` : msg.msisdn}
+                                          </span>
+                                          <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 font-mono text-[10px] font-bold border border-cyan-500/30">
+                                            #{msg.shortcode}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                          <span className="text-[11px] font-mono text-slate-400">
+                                            {msg.timeWithSeconds} • <span className="text-indigo-300">{msg.relativeTime}</span>
+                                          </span>
+                                          {!msg.isRead && (
+                                            <button
+                                              onClick={() => markThreadRead(msg.msisdn)}
+                                              className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold flex items-center gap-1"
+                                              title="Mark as Read On Air"
+                                            >
+                                              <CheckCheck className="w-3.5 h-3.5" />
+                                              <span>Mark Read</span>
+                                            </button>
+                                          )}
+                                          <button
+                                            onClick={() => {
+                                              setSelectedChatId(msg.msisdn);
+                                              setInboxViewMode('threads');
+                                              if (!msg.isRead) markThreadRead(msg.msisdn);
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/40 text-[11px] font-bold"
+                                          >
+                                            Reply
+                                          </button>
                                         </div>
                                       </div>
-
-                                      {/* Messages under this Date Header */}
-                                      {group.messages.map((msg: any, idx: number) => {
-                                        const itemKey = `${msg.type}_${msg.id}`;
-                                        const isSelected = selectedMessageKeys.includes(itemKey);
-
-                                        return (
-                                          <div key={idx} className={`flex items-center gap-3 ${msg.dir === 'out' ? 'justify-end' : 'justify-start'} group relative`}>
-                                            {/* Bulk Select Checkbox */}
-                                            {isBulkSelectMode && (
-                                              <button
-                                                onClick={() => {
-                                                  setSelectedMessageKeys(prev => 
-                                                    prev.includes(itemKey) ? prev.filter(k => k !== itemKey) : [...prev, itemKey]
-                                                  );
-                                                }}
-                                                className={`w-5 h-5 rounded border flex items-center justify-center transition-all ${isSelected ? 'bg-indigo-600 border-indigo-500 text-white' : 'border-slate-700 bg-slate-900/60 hover:border-slate-500'}`}
-                                              >
-                                                {isSelected && <CheckSquare className="w-3.5 h-3.5" />}
-                                              </button>
-                                            )}
-
-                                            <div className={`flex flex-col ${msg.dir === 'out' ? 'items-end' : 'items-start'} relative max-w-[70%]`}>
-                                              {/* Hover Action Bar (Single Message Delete / Archive) */}
-                                              {!isBulkSelectMode && msg.id && (
-                                                <div className={`absolute -top-3 ${msg.dir === 'out' ? 'left-0 -translate-x-full pr-2' : 'right-0 translate-x-full pl-2'} opacity-0 group-hover:opacity-100 transition-opacity z-10 flex items-center gap-1`}>
-                                                  <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1 shadow-xl">
-                                                    <button
-                                                      onClick={() => handleArchiveSingleMessage(msg.id, msg.type, msg.is_archived)}
-                                                      className="p-1 hover:bg-slate-800 text-gray-400 hover:text-indigo-400 rounded transition-colors"
-                                                      title={msg.is_archived ? "Unarchive message" : "Archive message"}
-                                                    >
-                                                      <Archive className="w-3.5 h-3.5" />
-                                                    </button>
-                                                    <button
-                                                      onClick={() => handleDeleteSingleMessage(msg.id, msg.type)}
-                                                      className="p-1 hover:bg-slate-800 text-gray-400 hover:text-rose-400 rounded transition-colors"
-                                                      title="Delete message"
-                                                    >
-                                                      <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  </div>
-                                                </div>
-                                              )}
-
-                                              <div className={`rounded-2xl px-5 py-3 ${msg.dir === 'out' ? 'bg-indigo-600 text-white rounded-br-sm shadow-md' : 'bg-slate-800 text-gray-200 rounded-bl-sm border border-slate-700/80 shadow-md'}`}>
-                                                <p className="text-sm leading-relaxed">{msg.text}</p>
-                                              </div>
-                                              <span className="text-[10px] text-gray-500 mt-1 font-mono">{msg.time}</span>
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
+                                      <p className="text-base sm:text-lg text-white font-medium leading-relaxed break-words">
+                                        {msg.text}
+                                      </p>
                                     </div>
                                   ))}
 
-                                  {visibleHistory.length === 0 && (
-                                    <div className="p-12 text-center text-gray-500 text-xs font-medium">
-                                      No messages in this conversation.
+                                  {liveFeedMessages.length > inboxVisibleFeed && (
+                                    <div className="pt-2 text-center">
+                                      <button
+                                        onClick={() => setInboxVisibleFeed(prev => prev + 50)}
+                                        className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-indigo-300"
+                                      >
+                                        Load More ({liveFeedMessages.length - inboxVisibleFeed} remaining)
+                                      </button>
                                     </div>
+                                  )}
+                                  {inboxHasMoreServer && liveFeedMessages.length <= inboxVisibleFeed && inboxFetchLimit < 1000 && (
+                                    <div className="pt-2 text-center">
+                                      <button
+                                        onClick={() => setInboxFetchLimit(prev => Math.min(1000, prev + 300))}
+                                        className="px-5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-bold text-indigo-200"
+                                      >
+                                        Fetch Older Messages From Server
+                                      </button>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex-1 flex min-h-0">
+                            {/* Left Pane - Chats List */}
+                            <div className={`w-full md:w-88 border-r border-slate-800/80 flex flex-col bg-slate-950/60 ${selectedChatId ? 'hidden md:flex' : 'flex'}`}>
+                              <div className="p-3.5 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                  <h3 className="text-white font-black tracking-wide text-sm flex items-center gap-2">
+                                    <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-indigo-500 to-violet-600 flex items-center justify-center shadow-md shadow-indigo-500/30">
+                                      <Inbox className="w-3.5 h-3.5 text-white" />
+                                    </div>
+                                    <span className="bg-gradient-to-r from-indigo-200 via-white to-pink-200 bg-clip-text text-transparent">Shortcode Messenger</span>
+                                  </h3>
+                                  <button
+                                    onClick={() => {
+                                      if (isThreadSelectMode) {
+                                        setIsThreadSelectMode(false);
+                                        setSelectedThreadMsisdns([]);
+                                      } else {
+                                        setIsThreadSelectMode(true);
+                                      }
+                                    }}
+                                    className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border ${isThreadSelectMode ? 'bg-indigo-600 text-white border-indigo-400 shadow-md shadow-indigo-500/30' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/25 hover:border-indigo-400'}`}
+                                    title="Toggle Multi-Select Conversations"
+                                  >
+                                    <CheckSquare className="w-3.5 h-3.5" />
+                                    <span>{isThreadSelectMode ? 'Cancel' : 'Select'}</span>
+                                  </button>
+                                </div>
+
+                                {/* Search Bar */}
+                                <div className="relative">
+                                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                  <input
+                                    type="text"
+                                    value={inboxSearch}
+                                    onChange={(e) => { setInboxSearch(e.target.value); setInboxVisibleThreads(50); }}
+                                    placeholder="Search phone, name, or text..."
+                                    className="w-full pl-8 pr-7 py-1.5 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 outline-none"
+                                  />
+                                  {inboxSearch && (
+                                    <button onClick={() => setInboxSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
                                   )}
                                 </div>
 
-                                {/* Reply Input Area */}
-                                <div className="p-4 border-t border-slate-800/80 bg-slate-900/20 shrink-0">
-                                  <div className="flex gap-4">
-                                    <input
-                                      type="text"
-                                      value={replyText}
-                                      onChange={(e) => setReplyText(e.target.value)}
-                                      placeholder="Type a reply... (Enter to send)"
-                                      onKeyDown={async (e) => {
-                                        if (e.key === 'Enter' && replyText.trim() && currentChat) {
-                                          const textToSend = replyText.trim();
-                                          const nowIso = new Date().toISOString();
-                                          const updatedChats = inboxChats.map(c => {
-                                            if (c.id === selectedChatId) {
-                                              return {
-                                                ...c,
-                                                history: [...c.history, {
-                                                  id: Date.now(),
-                                                  type: 'outgoing',
-                                                  dir: 'out',
-                                                  text: textToSend,
-                                                  timestamp: nowIso,
-                                                  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                                                  dateHeader: 'Today',
-                                                  is_archived: false
-                                                }],
-                                                lastMessage: textToSend,
-                                                time: 'Just now'
-                                              };
-                                            }
-                                            return c;
-                                          });
-                                          setInboxChats(updatedChats);
-                                          setReplyText('');
-
-                                          try {
-                                            await apiClient.post('/shortcodes/reply', {
-                                              msisdn: currentChat.msisdn,
-                                              message: textToSend,
-                                              shortcode_id: currentChat.shortcode_id
-                                            });
-                                            toast.success('Reply dispatched via Casamoko!');
-                                          } catch (err: any) {
-                                            console.error('Reply failed', err);
-                                            toast.error(err.response?.data?.error || 'Failed to dispatch reply');
-                                          }
-                                        }
-                                      }}
-                                      className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:ring-1 focus:ring-indigo-500 outline-none"
-                                    />
-                                    <button 
-                                      onClick={async () => {
-                                        if (!replyText.trim() || !currentChat) return;
-                                        const textToSend = replyText.trim();
-                                        const nowIso = new Date().toISOString();
-                                        const updatedChats = inboxChats.map(c => {
-                                          if (c.id === selectedChatId) {
-                                            return {
-                                              ...c,
-                                              history: [...c.history, {
-                                                id: Date.now(),
-                                                type: 'outgoing',
-                                                dir: 'out',
-                                                text: textToSend,
-                                                timestamp: nowIso,
-                                                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                                                dateHeader: 'Today',
-                                                is_archived: false
-                                              }],
-                                              lastMessage: textToSend,
-                                              time: 'Just now'
-                                            };
-                                          }
-                                          return c;
-                                        });
-                                        setInboxChats(updatedChats);
-                                        setReplyText('');
-
-                                        try {
-                                          await apiClient.post('/shortcodes/reply', {
-                                            msisdn: currentChat.msisdn,
-                                            message: textToSend,
-                                            shortcode_id: currentChat.shortcode_id
-                                          });
-                                          toast.success('Reply dispatched via Casamoko!');
-                                        } catch (err: any) {
-                                          console.error('Reply failed', err);
-                                          toast.error(err.response?.data?.error || 'Failed to dispatch reply');
-                                        }
-                                      }}
-                                      className="px-6 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold flex items-center justify-center transition-all shadow-[0_0_15px_rgba(79,70,229,0.3)]"
+                                {/* Quick Filter Pills: All / Unread / Today */}
+                                <div className="flex items-center gap-1">
+                                  {(['all', 'unread', 'today'] as const).map(f => (
+                                    <button
+                                      key={f}
+                                      onClick={() => { setInboxFilter(f); setInboxVisibleThreads(50); }}
+                                      className={`flex-1 py-1 text-[11px] font-extrabold rounded-lg capitalize border transition-all ${
+                                        inboxFilter === f
+                                          ? 'bg-indigo-600/30 text-indigo-200 border-indigo-500/50'
+                                          : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-white'
+                                      }`}
                                     >
-                                      <Send className="w-4 h-4" />
+                                      {f === 'unread' ? `Unread (${totalUnreadThreads})` : f}
                                     </button>
+                                  ))}
+                                </div>
+
+                                {/* Inbox Tabs: Active vs Archived */}
+                                <div className="flex bg-slate-900/90 rounded-xl p-1 border border-slate-800 shadow-inner">
+                                  <button
+                                    onClick={() => {
+                                      setInboxTab('active');
+                                      setSelectedMessageKeys([]);
+                                      setSelectedThreadMsisdns([]);
+                                      setInboxVisibleThreads(50);
+                                    }}
+                                    className={`flex-1 py-1 text-xs font-extrabold rounded-lg transition-all ${inboxTab === 'active' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30' : 'text-gray-400 hover:text-white'}`}
+                                  >
+                                    Active
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setInboxTab('archived');
+                                      setSelectedMessageKeys([]);
+                                      setSelectedThreadMsisdns([]);
+                                      setInboxVisibleThreads(50);
+                                    }}
+                                    className={`flex-1 py-1 text-xs font-extrabold rounded-lg transition-all ${inboxTab === 'archived' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30' : 'text-gray-400 hover:text-white'}`}
+                                  >
+                                    Archived
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex-1 overflow-y-auto overflow-x-hidden">
+                                {(() => {
+                                  // Group visible sidebar chats into date sections
+                                  const chatsByDate: { dateHeader: string; chats: any[] }[] = [];
+                                  visibleChats.forEach(chat => {
+                                    const header = chat.dateHeader || 'Today';
+                                    const lastGroup = chatsByDate[chatsByDate.length - 1];
+                                    if (lastGroup && lastGroup.dateHeader === header) {
+                                      lastGroup.chats.push(chat);
+                                    } else {
+                                      chatsByDate.push({ dateHeader: header, chats: [chat] });
+                                    }
+                                  });
+
+                                  return (
+                                    <>
+                                      {/* Floating Thread Toolbar in Select Mode */}
+                                      {isThreadSelectMode && (
+                                        <div className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-indigo-500/40 p-3 shadow-xl flex items-center justify-between text-xs">
+                                          <div className="flex items-center gap-2">
+                                            <button
+                                              onClick={() => {
+                                                const allMsisdns = filteredChats.map(c => c.msisdn);
+                                                if (selectedThreadMsisdns.length === allMsisdns.length) {
+                                                  setSelectedThreadMsisdns([]);
+                                                } else {
+                                                  setSelectedThreadMsisdns(allMsisdns);
+                                                }
+                                              }}
+                                              className="text-[11px] font-extrabold text-indigo-300 hover:underline"
+                                            >
+                                              {selectedThreadMsisdns.length === filteredChats.length ? 'Deselect All' : 'Select All'}
+                                            </button>
+                                            <span className="text-[10px] text-indigo-200 font-bold">
+                                              ({selectedThreadMsisdns.length}/{filteredChats.length})
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              disabled={selectedThreadMsisdns.length === 0}
+                                              onClick={() => handleBulkManageThreads(inboxTab === 'archived' ? 'unarchive' : 'archive')}
+                                              className="p-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-30 transition-all shadow-sm"
+                                              title={inboxTab === 'archived' ? "Unarchive Selected Conversations" : "Archive Selected Conversations"}
+                                            >
+                                              <Archive className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              disabled={selectedThreadMsisdns.length === 0}
+                                              onClick={() => handleBulkManageThreads('delete')}
+                                              className="p-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-30 transition-all shadow-sm"
+                                              title="Delete Selected Conversations"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {filteredChats.length === 0 ? (
+                                        <div className="p-8 text-center text-gray-500 text-xs font-medium">
+                                          No {inboxFilter !== 'all' ? `${inboxFilter} ` : ''}{inboxTab} conversations found.
+                                        </div>
+                                      ) : (
+                                        <>
+                                          {chatsByDate.map((group, gIdx) => (
+                                            <div key={gIdx}>
+                                              {/* Date Section Header Badge in Conversation List */}
+                                              <div className="sticky top-0 bg-slate-950/90 backdrop-blur-md px-4 py-1.5 text-[10px] font-extrabold text-indigo-300 border-y border-slate-800/60 uppercase tracking-wider flex items-center gap-1.5 z-10 shadow-sm">
+                                                <Calendar className="w-3 h-3 text-indigo-400" />
+                                                <span>{group.dateHeader}</span>
+                                              </div>
+
+                                              {group.chats.map(chat => {
+                                                const isThreadSelected = selectedThreadMsisdns.includes(chat.msisdn);
+
+                                                return (
+                                                  <div
+                                                    key={chat.id}
+                                                    className={`w-full p-3.5 flex items-center gap-3 border-b border-slate-800/40 transition-all text-left group relative ${
+                                                      isThreadSelected
+                                                        ? 'bg-indigo-600/20 border-l-4 border-l-indigo-400'
+                                                        : selectedChatId === chat.id
+                                                          ? 'bg-indigo-600/15 border-l-4 border-l-cyan-400'
+                                                          : chat.unread
+                                                            ? 'bg-indigo-950/30 border-l-4 border-l-amber-400 hover:bg-indigo-950/50'
+                                                            : 'hover:bg-slate-800/40'
+                                                    }`}
+                                                  >
+                                                    {/* Thread Multi-Select Checkbox */}
+                                                    {isThreadSelectMode && (
+                                                      <button
+                                                        onClick={(e) => {
+                                                          e.stopPropagation();
+                                                          setSelectedThreadMsisdns(prev => 
+                                                            prev.includes(chat.msisdn) ? prev.filter(m => m !== chat.msisdn) : [...prev, chat.msisdn]
+                                                          );
+                                                        }}
+                                                        className={`w-4 h-4 rounded border flex items-center justify-center transition-all shrink-0 ${isThreadSelected ? 'bg-indigo-600 border-indigo-500 text-white' : 'border-slate-700 bg-slate-900 hover:border-slate-500'}`}
+                                                      >
+                                                        {isThreadSelected && <CheckSquare className="w-3 h-3" />}
+                                                      </button>
+                                                    )}
+
+                                                    {/* Main Card Body Clickable */}
+                                                    <div
+                                                      onClick={async () => {
+                                                        if (isThreadSelectMode) {
+                                                          setSelectedThreadMsisdns(prev => 
+                                                            prev.includes(chat.msisdn) ? prev.filter(m => m !== chat.msisdn) : [...prev, chat.msisdn]
+                                                          );
+                                                          return;
+                                                        }
+
+                                                        setSelectedChatId(chat.id);
+                                                        setSelectedMessageKeys([]);
+                                                        if (chat.unread) {
+                                                          await markThreadRead(chat.msisdn);
+                                                        }
+                                                      }}
+                                                      className="flex-1 flex items-center gap-3 min-w-0 cursor-pointer"
+                                                    >
+                                                      <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border ${
+                                                        chat.unread ? 'bg-amber-500/20 border-amber-400/50' : 'bg-indigo-500/20 border-indigo-500/30'
+                                                      }`}>
+                                                        <User className={`w-4 h-4 ${chat.unread ? 'text-amber-300' : 'text-indigo-300'}`} />
+                                                      </div>
+                                                      <div className="flex-1 min-w-0">
+                                                        <div className="flex justify-between items-center gap-1 mb-0.5">
+                                                          <h4 className={`text-xs truncate ${chat.unread ? 'text-white font-black' : 'text-gray-300 font-bold'}`}>
+                                                            {chat.senderName ? chat.senderName : chat.msisdn}
+                                                          </h4>
+                                                          <span className="text-[10px] font-mono text-slate-400 shrink-0">{chat.timeWithSeconds}</span>
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5 mb-0.5">
+                                                          {chat.senderName && (
+                                                            <span className="text-[10px] font-mono text-slate-400 truncate">{chat.msisdn}</span>
+                                                          )}
+                                                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 font-mono border border-slate-700">
+                                                            #{chat.shortcode}
+                                                          </span>
+                                                          {chat.unread ? (
+                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-black border border-amber-500/40">
+                                                              {chat.unreadCount || 1} NEW
+                                                            </span>
+                                                          ) : (
+                                                            <span className="text-[9px] text-emerald-400/80 font-bold inline-flex items-center gap-0.5">
+                                                              <CheckCheck className="w-2.5 h-2.5" /> Read
+                                                            </span>
+                                                          )}
+                                                        </div>
+                                                        <p className={`text-[11px] truncate ${chat.unread ? 'text-indigo-100 font-semibold' : 'text-gray-400'}`}>{chat.lastMessage}</p>
+                                                      </div>
+                                                    </div>
+
+                                                    {/* Direct Thread Actions on Hover/Touch */}
+                                                    {!isThreadSelectMode && (
+                                                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                                        <button
+                                                          onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleManageThread(chat.msisdn, inboxTab === 'archived' ? 'unarchive' : 'archive');
+                                                          }}
+                                                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-indigo-950/80 text-gray-400 hover:text-indigo-300 border border-slate-800 transition-all"
+                                                          title={inboxTab === 'archived' ? 'Unarchive thread' : 'Archive thread'}
+                                                        >
+                                                          <Archive className="w-3.5 h-3.5" />
+                                                        </button>
+                                                        <button
+                                                          onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleManageThread(chat.msisdn, 'delete');
+                                                          }}
+                                                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/80 text-gray-400 hover:text-rose-400 border border-slate-800 transition-all"
+                                                          title="Delete thread"
+                                                        >
+                                                          <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                );
+                                              })}
+                                            </div>
+                                          ))}
+
+                                          {/* Pagination Load More Controls */}
+                                          {filteredChats.length > inboxVisibleThreads && (
+                                            <div className="p-3 text-center">
+                                              <button
+                                                onClick={() => setInboxVisibleThreads(prev => prev + 50)}
+                                                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-indigo-300"
+                                              >
+                                                Load More Conversations ({filteredChats.length - inboxVisibleThreads} more)
+                                              </button>
+                                            </div>
+                                          )}
+                                          {inboxHasMoreServer && filteredChats.length <= inboxVisibleThreads && inboxFetchLimit < 1000 && (
+                                            <div className="p-3 text-center">
+                                              <button
+                                                onClick={() => setInboxFetchLimit(prev => Math.min(1000, prev + 300))}
+                                                className="w-full py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-bold text-indigo-200"
+                                              >
+                                                Load Older History From Server
+                                              </button>
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
+                                    </>
+                                  );
+                                })()}
+                              </div>
+                            </div>
+
+                            {/* Right Pane - Chat View */}
+                            <div className={`flex-1 flex flex-col bg-slate-950 relative min-h-0 ${selectedChatId ? 'flex' : 'hidden md:flex'}`}>
+                              {selectedChatId ? (
+                                (() => {
+                                  const currentChat = inboxChats.find(c => c.id === selectedChatId);
+                                  const visibleHistory = currentChat?.history?.filter((m: any) => inboxTab === 'archived' ? m.is_archived : !m.is_archived) || [];
+                                  
+                                  // Group message history into clean date sections
+                                  const historyByDate: { dateHeader: string; messages: any[] }[] = [];
+                                  visibleHistory.forEach((msg: any) => {
+                                    const header = msg.dateHeader || 'Today';
+                                    const lastGroup = historyByDate[historyByDate.length - 1];
+                                    if (lastGroup && lastGroup.dateHeader === header) {
+                                      lastGroup.messages.push(msg);
+                                    } else {
+                                      historyByDate.push({ dateHeader: header, messages: [msg] });
+                                    }
+                                  });
+
+                                  return (
+                                    <>
+                                      {/* Chat Header with Actions */}
+                                      <div className="h-16 border-b border-slate-800/80 bg-slate-900/40 flex items-center justify-between px-4 md:px-6 shrink-0">
+                                        <div className="flex items-center gap-3 min-w-0">
+                                          <button
+                                            onClick={() => {
+                                              setSelectedChatId(null);
+                                              setSelectedMessageKeys([]);
+                                            }}
+                                            className="p-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-gray-400 hover:text-white transition-all flex items-center gap-1.5 font-bold text-xs shadow-sm"
+                                            title="Close active chat (or press Esc)"
+                                          >
+                                            <ArrowLeft className="w-4 h-4 text-indigo-400" />
+                                            <span className="text-xs">Close</span>
+                                          </button>
+
+                                          <div className="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center border border-indigo-500/30 shrink-0">
+                                            <User className="w-5 h-5 text-indigo-300" />
+                                          </div>
+                                          <div className="min-w-0">
+                                            <div className="flex items-center gap-2">
+                                              <h3 className="text-white font-bold truncate">
+                                                {currentChat?.senderName ? `${currentChat.senderName} (${currentChat.msisdn})` : currentChat?.msisdn}
+                                              </h3>
+                                              <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-mono text-[10px] font-bold border border-cyan-500/30">
+                                                #{currentChat?.shortcode || '20606'}
+                                              </span>
+                                            </div>
+                                            <span className="text-[10px] text-emerald-400 flex items-center gap-1.5">
+                                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                                              {visibleHistory.length} messages • Last activity {currentChat?.relativeTime || 'now'}
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                          {/* Jump to Latest Button */}
+                                          <button
+                                            onClick={() => {
+                                              if (chatScrollContainerRef.current) {
+                                                chatScrollContainerRef.current.scrollTo({ top: chatScrollContainerRef.current.scrollHeight, behavior: 'smooth' });
+                                              }
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-cyan-300 border border-slate-800 text-xs font-bold flex items-center gap-1"
+                                            title="Jump to Latest Message"
+                                          >
+                                            <ArrowDown className="w-3.5 h-3.5" />
+                                            <span className="hidden lg:inline">Latest</span>
+                                          </button>
+
+                                          {/* Bulk Selection Toggle */}
+                                          <button
+                                            onClick={() => {
+                                              if (isBulkSelectMode) {
+                                                setIsBulkSelectMode(false);
+                                                setSelectedMessageKeys([]);
+                                              } else {
+                                                setIsBulkSelectMode(true);
+                                                const visibleKeys = visibleHistory.map((m: any) => `${m.type}_${m.id}`);
+                                                setSelectedMessageKeys(visibleKeys);
+                                              }
+                                            }}
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${isBulkSelectMode ? 'bg-indigo-600 text-white border-indigo-500 shadow-md' : 'bg-slate-900/80 text-gray-400 border-slate-800 hover:text-white'}`}
+                                            title="Toggle Multi-Select Mode"
+                                          >
+                                            <CheckSquare className="w-3.5 h-3.5" />
+                                            <span className="hidden sm:inline">{isBulkSelectMode ? 'Cancel Select' : 'Select'}</span>
+                                          </button>
+
+                                          {/* Thread Archive */}
+                                          <button
+                                            onClick={() => currentChat && handleManageThread(currentChat.msisdn, inboxTab === 'archived' ? 'unarchive' : 'archive')}
+                                            className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-gray-400 hover:text-indigo-300 border border-slate-800 transition-all"
+                                            title={inboxTab === 'archived' ? "Unarchive Thread" : "Archive Thread"}
+                                          >
+                                            <Archive className="w-4 h-4" />
+                                          </button>
+
+                                          {/* Thread Delete */}
+                                          <button
+                                            onClick={() => currentChat && handleManageThread(currentChat.msisdn, 'delete')}
+                                            className="p-2 rounded-xl bg-slate-900/80 hover:bg-rose-950/60 text-gray-400 hover:text-rose-400 border border-slate-800 transition-all"
+                                            title="Delete Thread"
+                                          >
+                                            <Trash2 className="w-4 h-4" />
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {/* Floating Bulk Action Bar */}
+                                      {(selectedMessageKeys.length > 0 || isBulkSelectMode) && (
+                                        <div className="bg-slate-900/95 border border-indigo-500/40 rounded-xl px-5 py-2.5 flex items-center justify-between mx-6 my-3 animate-fade-in shadow-2xl z-20 backdrop-blur-md">
+                                          <div className="flex items-center gap-3">
+                                            <span className="text-xs text-indigo-200 font-bold">
+                                              {selectedMessageKeys.length} / {visibleHistory.length} selected
+                                            </span>
+                                            <button
+                                              onClick={() => {
+                                                if (selectedMessageKeys.length === visibleHistory.length) {
+                                                  setSelectedMessageKeys([]);
+                                                } else {
+                                                  setSelectedMessageKeys(visibleHistory.map((m: any) => `${m.type}_${m.id}`));
+                                                }
+                                              }}
+                                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded-lg text-[11px] font-bold transition-all border border-slate-700"
+                                            >
+                                              {selectedMessageKeys.length === visibleHistory.length ? 'Deselect All' : 'Select All'}
+                                            </button>
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            <button
+                                              disabled={selectedMessageKeys.length === 0}
+                                              onClick={() => handleBulkActionMessages(inboxTab === 'archived' ? 'unarchive' : 'archive')}
+                                              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow-md"
+                                            >
+                                              <Archive className="w-3.5 h-3.5" />
+                                              <span>{inboxTab === 'archived' ? 'Unarchive Selected' : 'Archive Selected'}</span>
+                                            </button>
+                                            <button
+                                              disabled={selectedMessageKeys.length === 0}
+                                              onClick={() => handleBulkActionMessages('delete')}
+                                              className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow-md"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                              <span>Delete Selected</span>
+                                            </button>
+                                            <button
+                                              onClick={() => {
+                                                setSelectedMessageKeys([]);
+                                                setIsBulkSelectMode(false);
+                                              }}
+                                              className="px-2.5 py-1.5 text-gray-400 hover:text-white text-xs font-bold transition-colors"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Chat Messages Grouped by Date Section */}
+                                      <div ref={chatScrollContainerRef} className="flex-1 overflow-y-auto p-6 space-y-6">
+                                        {historyByDate.map((group, groupIdx) => (
+                                          <div key={groupIdx} className="space-y-4">
+                                            {/* Date Section Chip */}
+                                            <div className="flex items-center justify-center my-4">
+                                              <div className="bg-slate-900/90 text-indigo-300 text-[11px] font-extrabold px-4 py-1.5 rounded-full border border-indigo-500/30 shadow-md tracking-wider uppercase">
+                                                {group.dateHeader}
+                                              </div>
+                                            </div>
+
+                                            {/* Messages under this Date Header */}
+                                            {group.messages.map((msg: any, idx: number) => {
+                                              const itemKey = `${msg.type}_${msg.id}`;
+                                              const isSelected = selectedMessageKeys.includes(itemKey);
+
+                                              return (
+                                                <div key={idx} className={`flex items-center gap-3 ${msg.dir === 'out' ? 'justify-end' : 'justify-start'} group relative`}>
+                                                  {/* Bulk Select Checkbox */}
+                                                  {isBulkSelectMode && (
+                                                    <button
+                                                      onClick={() => {
+                                                        setSelectedMessageKeys(prev => 
+                                                          prev.includes(itemKey) ? prev.filter(k => k !== itemKey) : [...prev, itemKey]
+                                                        );
+                                                      }}
+                                                      className={`w-5 h-5 rounded border flex items-center justify-center transition-all ${isSelected ? 'bg-indigo-600 border-indigo-500 text-white' : 'border-slate-700 bg-slate-900/60 hover:border-slate-500'}`}
+                                                    >
+                                                      {isSelected && <CheckSquare className="w-3.5 h-3.5" />}
+                                                    </button>
+                                                  )}
+
+                                                  <div className={`flex flex-col ${msg.dir === 'out' ? 'items-end' : 'items-start'} relative max-w-[78%]`}>
+                                                    {/* Sender Tag & Status Header Above Bubble */}
+                                                    <div className="flex items-center gap-2 mb-1 px-1">
+                                                      <span className={`text-[10px] font-extrabold uppercase tracking-wider ${msg.dir === 'out' ? 'text-indigo-300' : 'text-cyan-300'}`}>
+                                                        {msg.dir === 'out' ? 'STUDIO REPLY' : (msg.senderName || currentChat?.msisdn || 'LISTENER')}
+                                                      </span>
+                                                      {msg.dir === 'in' && (
+                                                        <span className={`text-[9px] px-1.5 py-0.2 rounded font-black ${
+                                                          msg.isRead
+                                                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                                        }`}>
+                                                          {msg.isRead ? 'READ' : 'UNREAD'}
+                                                        </span>
+                                                      )}
+                                                    </div>
+
+                                                    {/* Hover Action Bar (Single Message Delete / Archive) */}
+                                                    {!isBulkSelectMode && msg.id && (
+                                                      <div className={`absolute top-3 ${msg.dir === 'out' ? 'left-0 -translate-x-full pr-2' : 'right-0 translate-x-full pl-2'} opacity-0 group-hover:opacity-100 transition-opacity z-10 flex items-center gap-1`}>
+                                                        <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1 shadow-xl">
+                                                          <button
+                                                            onClick={() => handleArchiveSingleMessage(msg.id, msg.type, msg.is_archived)}
+                                                            className="p-1 hover:bg-slate-800 text-gray-400 hover:text-indigo-400 rounded transition-colors"
+                                                            title={msg.is_archived ? "Unarchive message" : "Archive message"}
+                                                          >
+                                                            <Archive className="w-3.5 h-3.5" />
+                                                          </button>
+                                                          <button
+                                                            onClick={() => handleDeleteSingleMessage(msg.id, msg.type)}
+                                                            className="p-1 hover:bg-slate-800 text-gray-400 hover:text-rose-400 rounded transition-colors"
+                                                            title="Delete message"
+                                                          >
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                          </button>
+                                                        </div>
+                                                      </div>
+                                                    )}
+
+                                                    <div className={`rounded-2xl px-5 py-3 ${msg.dir === 'out' ? 'bg-indigo-600 text-white rounded-br-sm shadow-md' : 'bg-slate-800 text-gray-100 rounded-bl-sm border border-slate-700/80 shadow-md'}`}>
+                                                      <p className="text-sm sm:text-base leading-relaxed break-words">{msg.text}</p>
+                                                    </div>
+                                                    <span className="text-[10px] text-slate-400 mt-1 font-mono flex items-center gap-1.5">
+                                                      <span>{msg.timeWithSeconds || msg.time}</span>
+                                                      {msg.relativeTime && <span className="text-slate-500">({msg.relativeTime})</span>}
+                                                    </span>
+                                                  </div>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        ))}
+
+                                        {visibleHistory.length === 0 && (
+                                          <div className="p-12 text-center text-gray-500 text-xs font-medium">
+                                            No messages in this conversation.
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {/* Reply Input Area */}
+                                      <div className="p-4 border-t border-slate-800/80 bg-slate-900/20 shrink-0">
+                                        <div className="flex gap-4">
+                                          <input
+                                            type="text"
+                                            value={replyText}
+                                            onChange={(e) => setReplyText(e.target.value)}
+                                            placeholder="Type a reply... (Enter to send)"
+                                            onKeyDown={async (e) => {
+                                              if (e.key === 'Enter' && replyText.trim() && currentChat) {
+                                                const textToSend = replyText.trim();
+                                                const nowIso = new Date().toISOString();
+                                                const updatedChats = inboxChats.map(c => {
+                                                  if (c.id === selectedChatId) {
+                                                    return {
+                                                      ...c,
+                                                      history: [...c.history, {
+                                                        id: Date.now(),
+                                                        type: 'outgoing',
+                                                        dir: 'out',
+                                                        text: textToSend,
+                                                        timestamp: nowIso,
+                                                        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                                        timeWithSeconds: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+                                                        relativeTime: 'Just now',
+                                                        dateHeader: 'Today',
+                                                        isRead: true,
+                                                        is_archived: false
+                                                      }],
+                                                      lastMessage: textToSend,
+                                                      time: 'Just now'
+                                                    };
+                                                  }
+                                                  return c;
+                                                });
+                                                setInboxChats(updatedChats);
+                                                setReplyText('');
+
+                                                try {
+                                                  await apiClient.post('/shortcodes/reply', {
+                                                    msisdn: currentChat.msisdn,
+                                                    message: textToSend,
+                                                    shortcode_id: currentChat.shortcode_id
+                                                  });
+                                                  toast.success('Reply dispatched via Casamoko!');
+                                                } catch (err: any) {
+                                                  console.error('Reply failed', err);
+                                                  toast.error(err.response?.data?.error || 'Failed to dispatch reply');
+                                                }
+                                              }
+                                            }}
+                                            className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:ring-1 focus:ring-indigo-500 outline-none"
+                                          />
+                                          <button 
+                                            onClick={async () => {
+                                              if (!replyText.trim() || !currentChat) return;
+                                              const textToSend = replyText.trim();
+                                              const nowIso = new Date().toISOString();
+                                              const updatedChats = inboxChats.map(c => {
+                                                if (c.id === selectedChatId) {
+                                                  return {
+                                                    ...c,
+                                                    history: [...c.history, {
+                                                      id: Date.now(),
+                                                      type: 'outgoing',
+                                                      dir: 'out',
+                                                      text: textToSend,
+                                                      timestamp: nowIso,
+                                                      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                                      timeWithSeconds: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+                                                      relativeTime: 'Just now',
+                                                      dateHeader: 'Today',
+                                                      isRead: true,
+                                                      is_archived: false
+                                                    }],
+                                                    lastMessage: textToSend,
+                                                    time: 'Just now'
+                                                  };
+                                                }
+                                                return c;
+                                              });
+                                              setInboxChats(updatedChats);
+                                              setReplyText('');
+
+                                              try {
+                                                await apiClient.post('/shortcodes/reply', {
+                                                  msisdn: currentChat.msisdn,
+                                                  message: textToSend,
+                                                  shortcode_id: currentChat.shortcode_id
+                                                });
+                                                toast.success('Reply dispatched via Casamoko!');
+                                              } catch (err: any) {
+                                                console.error('Reply failed', err);
+                                                toast.error(err.response?.data?.error || 'Failed to dispatch reply');
+                                              }
+                                            }}
+                                            className="px-6 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold flex items-center justify-center transition-all shadow-[0_0_15px_rgba(79,70,229,0.3)]"
+                                          >
+                                            <Send className="w-4 h-4" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </>
+                                  );
+                                })()
+                              ) : (
+                                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/30 via-slate-950 to-slate-950 relative overflow-hidden">
+                                  <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-indigo-600/30 via-violet-600/30 to-pink-500/30 border border-indigo-500/40 flex items-center justify-center shadow-[0_0_50px_rgba(99,102,241,0.25)] mb-6 animate-pulse">
+                                    <MessageSquare className="w-12 h-12 text-indigo-300 drop-shadow-[0_0_12px_rgba(165,180,252,0.8)]" />
+                                  </div>
+                                  <h3 className="text-2xl font-black text-white tracking-wide mb-2 bg-gradient-to-r from-indigo-200 via-white to-pink-200 bg-clip-text text-transparent">
+                                    Shortcode Live Messenger
+                                  </h3>
+                                  <p className="text-xs text-slate-400 leading-relaxed mb-6 font-medium max-w-sm">
+                                    Select a conversation on the left to reply, or switch to <strong className="text-indigo-300">Live Broadcast Feed</strong> above for a full-screen on-air listener stream.
+                                  </p>
+                                  <div className="flex items-center gap-3 flex-wrap justify-center">
+                                    <button
+                                      onClick={() => setInboxViewMode('live_feed')}
+                                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-indigo-600 hover:opacity-95 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg"
+                                    >
+                                      <Radio className="w-3.5 h-3.5" />
+                                      <span>Open Live Broadcast Feed</span>
+                                    </button>
+                                    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-900/90 border border-slate-800 text-xs text-indigo-300 shadow-inner">
+                                      <kbd className="px-2 py-0.5 bg-indigo-600/40 text-indigo-200 rounded border border-indigo-500/40 font-mono text-[10px] font-extrabold">Esc</kbd>
+                                      <span>Close active chat</span>
+                                    </div>
                                   </div>
                                 </div>
-                              </>
-                            );
-                          })()
-                        ) : (
-                          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/30 via-slate-950 to-slate-950 relative overflow-hidden">
-                            <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-indigo-600/30 via-violet-600/30 to-pink-500/30 border border-indigo-500/40 flex items-center justify-center shadow-[0_0_50px_rgba(99,102,241,0.25)] mb-6 animate-pulse">
-                              <MessageSquare className="w-12 h-12 text-indigo-300 drop-shadow-[0_0_12px_rgba(165,180,252,0.8)]" />
-                            </div>
-                            <h3 className="text-2xl font-black text-white tracking-wide mb-2 bg-gradient-to-r from-indigo-200 via-white to-pink-200 bg-clip-text text-transparent">
-                              Shortcode Live Messenger
-                            </h3>
-                            <p className="text-xs text-slate-400 leading-relaxed mb-6 font-medium max-w-sm">
-                              Select any conversation on the left sidebar to view two-way SMS transcripts, send real-time replies, or manage message archives.
-                            </p>
-                            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-900/90 border border-slate-800 text-xs text-indigo-300 shadow-inner">
-                              <kbd className="px-2 py-0.5 bg-indigo-600/40 text-indigo-200 rounded border border-indigo-500/40 font-mono text-[10px] font-extrabold">Esc</kbd>
-                              <span>Press anytime to close active chat</span>
+                              )}
                             </div>
                           </div>
                         )}
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
             </div>
 

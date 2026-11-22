@@ -544,6 +544,7 @@ class ShortcodeController extends Controller
      */
     public function getThreadedConversations(Request $request)
     {
+        $startTime = microtime(true);
         $this->ensureMessagingColumnsExist();
 
         $user = $request->user();
@@ -553,45 +554,61 @@ class ShortcodeController extends Controller
             return response()->json(['error' => 'TENANT_NOT_FOUND'], 403);
         }
 
-        $shortcodeIds = Shortcode::where('client_account_id', $clientAccount->id)
-            ->orWhereNull('client_account_id')
-            ->pluck('id');
-
+        // Bounded limit for high-volume broadcast performance (default 300, max 1000)
+        $limit = max(50, min(1000, (int) $request->query('limit', 300)));
         $isSuperAdmin = $user->role_tier === 'SUPER_ADMIN' || ($clientAccount && $clientAccount->id === 1);
 
+        // Preload shortcodes map in a single tiny query
+        $shortcodeMap = Shortcode::pluck('shortcode', 'id');
+
         if ($isSuperAdmin) {
-            // God Mode: Fetch ALL incoming and outgoing messages across all clients
-            $incoming = IncomingMessage::where(function($q) {
+            $incomingModels = IncomingMessage::select(['id', 'msisdn', 'message', 'created_at', 'shortcode_id', 'is_read', 'is_archived'])
+                ->where(function ($q) {
                     $q->where('is_deleted', false)->orWhereNull('is_deleted');
                 })
                 ->orderBy('id', 'desc')
-                ->take(2000)
-                ->get()
-                ->map(function ($item) {
-                    $isoDate = $item->created_at ? \Carbon\Carbon::parse($item->created_at)->toIso8601String() : now()->toIso8601String();
-                    return [
-                        'id' => $item->id,
-                        'type' => 'incoming',
-                        'direction' => 'INCOMING',
-                        'msisdn' => $item->msisdn,
-                        'message' => $item->message,
-                        'created_at' => $isoDate,
-                        'timestamp' => $isoDate,
-                        'shortcode_id' => $item->shortcode_id,
-                        'is_read' => $item->is_read,
-                        'is_archived' => !empty($item->is_archived),
-                    ];
-                });
+                ->limit($limit + 1)
+                ->get();
 
-            $outgoing = MessageRecord::where(function($q) {
+            $hasMore = $incomingModels->count() > $limit;
+            if ($hasMore) {
+                $incomingModels = $incomingModels->take($limit);
+            }
+
+            $incomingMsisdns = $incomingModels->pluck('msisdn')->filter()->unique()->values();
+            $contactNames = $incomingMsisdns->isNotEmpty()
+                ? Contact::whereIn('msisdn', $incomingMsisdns)->pluck('name', 'msisdn')
+                : collect();
+
+            $incoming = $incomingModels->map(function ($item) use ($shortcodeMap, $contactNames) {
+                $isoDate = $item->created_at ? \Carbon\Carbon::parse($item->created_at)->toIso8601String() : now()->toIso8601String();
+                return [
+                    'id' => $item->id,
+                    'type' => 'incoming',
+                    'direction' => 'INCOMING',
+                    'msisdn' => $item->msisdn,
+                    'sender_name' => $contactNames[$item->msisdn] ?? null,
+                    'message' => $item->message,
+                    'created_at' => $isoDate,
+                    'timestamp' => $isoDate,
+                    'shortcode_id' => $item->shortcode_id,
+                    'shortcode' => $shortcodeMap[$item->shortcode_id] ?? '20606',
+                    'is_read' => (bool) $item->is_read,
+                    'is_archived' => !empty($item->is_archived),
+                ];
+            });
+
+            // Eager-load campaign and contact to eliminate N+1 queries
+            $outgoing = MessageRecord::select(['id', 'campaign_id', 'contact_id', 'msisdn_hash', 'created_at', 'is_archived'])
+                ->where(function ($q) {
                     $q->where('is_deleted', false)->orWhereNull('is_deleted');
                 })
                 ->whereHas('campaign', function ($query) {
                     $query->where('name', 'like', 'Shortcode Reply%');
                 })
-                ->with('campaign')
+                ->with(['campaign:id,template', 'contact:id,msisdn,name'])
                 ->orderBy('id', 'desc')
-                ->take(2000)
+                ->limit($limit)
                 ->get()
                 ->map(function ($item) {
                     $msisdn = $item->contact ? $item->contact->msisdn : 'Unknown';
@@ -601,66 +618,112 @@ class ShortcodeController extends Controller
                         'type' => 'outgoing',
                         'direction' => 'OUTGOING',
                         'msisdn' => $msisdn,
+                        'sender_name' => $item->contact ? $item->contact->name : null,
                         'message' => $item->campaign ? $item->campaign->template : 'Shortcode Reply message',
                         'created_at' => $isoDate,
                         'timestamp' => $isoDate,
                         'is_archived' => !empty($item->is_archived),
                     ];
                 });
+
+            $unreadCount = IncomingMessage::where(function ($q) {
+                    $q->where('is_deleted', false)->orWhereNull('is_deleted');
+                })
+                ->where(function ($q) {
+                    $q->where('is_archived', false)->orWhereNull('is_archived');
+                })
+                ->where('is_read', false)
+                ->count();
         } else {
-            // Standard Mode: Fetch only messages belonging to this client's workspace
-            $incoming = IncomingMessage::where('client_account_id', $clientAccount ? $clientAccount->id : 0)
-                ->where(function($q) {
+            $clientId = $clientAccount ? $clientAccount->id : 0;
+
+            $incomingModels = IncomingMessage::select(['id', 'msisdn', 'message', 'created_at', 'shortcode_id', 'is_read', 'is_archived'])
+                ->where('client_account_id', $clientId)
+                ->where(function ($q) {
                     $q->where('is_deleted', false)->orWhereNull('is_deleted');
                 })
-                ->get()
-                ->map(function ($item) {
-                    $isoDate = $item->created_at ? \Carbon\Carbon::parse($item->created_at)->toIso8601String() : now()->toIso8601String();
-                    return [
-                        'id' => $item->id,
-                        'type' => 'incoming',
-                        'direction' => 'INCOMING',
-                        'msisdn' => $item->msisdn,
-                        'message' => $item->message,
-                        'created_at' => $isoDate,
-                        'timestamp' => $isoDate,
-                        'shortcode_id' => $item->shortcode_id,
-                        'is_read' => $item->is_read,
-                        'is_archived' => !empty($item->is_archived),
-                    ];
-                });
-
-            $contacts = $clientAccount ? Contact::where('client_account_id', $clientAccount->id)->pluck('msisdn', 'msisdn_hash') : collect();
-            $hashes = $contacts->keys();
-
-            $outgoing = MessageRecord::whereIn('msisdn_hash', $hashes)
-                ->where(function($q) {
-                    $q->where('is_deleted', false)->orWhereNull('is_deleted');
-                })
-                ->whereHas('campaign', function ($query) {
-                    $query->where('name', 'like', 'Shortcode Reply%');
-                })
-                ->with('campaign')
                 ->orderBy('id', 'desc')
-                ->get()
-                ->map(function ($item) use ($contacts) {
-                    $isoDate = $item->created_at ? \Carbon\Carbon::parse($item->created_at)->toIso8601String() : now()->toIso8601String();
-                    return [
-                        'id' => $item->id,
-                        'type' => 'outgoing',
-                        'direction' => 'OUTGOING',
-                        'msisdn' => $contacts[$item->msisdn_hash] ?? 'Unknown',
-                        'message' => $item->campaign ? $item->campaign->template : 'Shortcode Reply message',
-                        'created_at' => $isoDate,
-                        'timestamp' => $isoDate,
-                        'is_archived' => !empty($item->is_archived),
-                    ];
-                });
+                ->limit($limit + 1)
+                ->get();
+
+            $hasMore = $incomingModels->count() > $limit;
+            if ($hasMore) {
+                $incomingModels = $incomingModels->take($limit);
+            }
+
+            $incomingMsisdns = $incomingModels->pluck('msisdn')->filter()->unique()->values();
+            $contactsByMsisdn = $incomingMsisdns->isNotEmpty()
+                ? Contact::where('client_account_id', $clientId)
+                    ->whereIn('msisdn', $incomingMsisdns)
+                    ->get(['msisdn', 'msisdn_hash', 'name'])
+                : collect();
+
+            $contactNames = $contactsByMsisdn->pluck('name', 'msisdn');
+            $msisdnByHash = $contactsByMsisdn->pluck('msisdn', 'msisdn_hash');
+            $hashes = $msisdnByHash->keys();
+
+            $incoming = $incomingModels->map(function ($item) use ($shortcodeMap, $contactNames) {
+                $isoDate = $item->created_at ? \Carbon\Carbon::parse($item->created_at)->toIso8601String() : now()->toIso8601String();
+                return [
+                    'id' => $item->id,
+                    'type' => 'incoming',
+                    'direction' => 'INCOMING',
+                    'msisdn' => $item->msisdn,
+                    'sender_name' => $contactNames[$item->msisdn] ?? null,
+                    'message' => $item->message,
+                    'created_at' => $isoDate,
+                    'timestamp' => $isoDate,
+                    'shortcode_id' => $item->shortcode_id,
+                    'shortcode' => $shortcodeMap[$item->shortcode_id] ?? '20606',
+                    'is_read' => (bool) $item->is_read,
+                    'is_archived' => !empty($item->is_archived),
+                ];
+            });
+
+            $outgoing = $hashes->isNotEmpty()
+                ? MessageRecord::select(['id', 'campaign_id', 'msisdn_hash', 'created_at', 'is_archived'])
+                    ->whereIn('msisdn_hash', $hashes)
+                    ->where(function ($q) {
+                        $q->where('is_deleted', false)->orWhereNull('is_deleted');
+                    })
+                    ->whereHas('campaign', function ($query) {
+                        $query->where('name', 'like', 'Shortcode Reply%');
+                    })
+                    ->with('campaign:id,template')
+                    ->orderBy('id', 'desc')
+                    ->limit($limit)
+                    ->get()
+                    ->map(function ($item) use ($msisdnByHash, $contactNames) {
+                        $msisdn = $msisdnByHash[$item->msisdn_hash] ?? 'Unknown';
+                        $isoDate = $item->created_at ? \Carbon\Carbon::parse($item->created_at)->toIso8601String() : now()->toIso8601String();
+                        return [
+                            'id' => $item->id,
+                            'type' => 'outgoing',
+                            'direction' => 'OUTGOING',
+                            'msisdn' => $msisdn,
+                            'sender_name' => $contactNames[$msisdn] ?? null,
+                            'message' => $item->campaign ? $item->campaign->template : 'Shortcode Reply message',
+                            'created_at' => $isoDate,
+                            'timestamp' => $isoDate,
+                            'is_archived' => !empty($item->is_archived),
+                        ];
+                    })
+                : collect();
+
+            $unreadCount = IncomingMessage::where('client_account_id', $clientId)
+                ->where(function ($q) {
+                    $q->where('is_deleted', false)->orWhereNull('is_deleted');
+                })
+                ->where(function ($q) {
+                    $q->where('is_archived', false)->orWhereNull('is_archived');
+                })
+                ->where('is_read', false)
+                ->count();
         }
 
         // Merge and group by MSISDN
         $merged = $incoming->concat($outgoing)->sortBy('created_at');
-        
+
         $threads = [];
         foreach ($merged as $msg) {
             $msisdn = $msg['msisdn'];
@@ -672,9 +735,11 @@ class ShortcodeController extends Controller
                 'id' => $msg['id'],
                 'type' => $msg['type'],
                 'direction' => $msg['direction'],
+                'sender_name' => $msg['sender_name'] ?? null,
                 'message' => $msg['message'],
                 'timestamp' => $msg['created_at'],
                 'shortcode_id' => $msg['shortcode_id'] ?? null,
+                'shortcode' => $msg['shortcode'] ?? '20606',
                 'is_read' => $msg['is_read'] ?? true,
                 'is_archived' => $msg['is_archived'] ?? false,
             ];
@@ -682,7 +747,16 @@ class ShortcodeController extends Controller
 
         return response()->json([
             'status' => 'SUCCESS',
-            'threads' => $threads
+            'threads' => $threads,
+            'meta' => [
+                'server_time' => now()->toIso8601String(),
+                'latency_ms' => round((microtime(true) - $startTime) * 1000, 1),
+                'gateway_status' => 'ONLINE',
+                'total_incoming' => $incoming->count(),
+                'unread_count' => $unreadCount,
+                'limit' => $limit,
+                'has_more' => $hasMore,
+            ]
         ]);
     }
 
@@ -974,10 +1048,14 @@ class ShortcodeController extends Controller
     }
 
     /**
-     * Helper to auto-create missing database columns and fill NULL values.
+     * Helper to auto-create missing database columns and fill NULL values (cached for 24h to avoid polling lag).
      */
     private function ensureMessagingColumnsExist()
     {
+        if (\Illuminate\Support\Facades\Cache::get('casamoko_messaging_columns_verified_v2')) {
+            return;
+        }
+
         try {
             if (!\Illuminate\Support\Facades\Schema::hasColumn('incoming_messages', 'is_deleted')) {
                 \Illuminate\Support\Facades\Schema::table('incoming_messages', function (\Illuminate\Database\Schema\Blueprint $table) {
@@ -1000,6 +1078,8 @@ class ShortcodeController extends Controller
             \Illuminate\Support\Facades\DB::statement("UPDATE incoming_messages SET is_archived = 0 WHERE is_archived IS NULL");
             \Illuminate\Support\Facades\DB::statement("UPDATE message_records SET is_deleted = 0 WHERE is_deleted IS NULL");
             \Illuminate\Support\Facades\DB::statement("UPDATE message_records SET is_archived = 0 WHERE is_archived IS NULL");
+
+            \Illuminate\Support\Facades\Cache::put('casamoko_messaging_columns_verified_v2', true, 86400);
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::error('Auto-migration error: ' . $e->getMessage());
         }
