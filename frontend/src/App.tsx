@@ -3584,13 +3584,14 @@ System.out.println(response.body());`}</pre>
             />
           )}
           {/* 2.1 SIDEBAR NAVIGATION PANEL */}
-          <aside className={`${sidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0 w-64 md:w-20'} fixed md:relative z-50 md:z-20 h-full bg-slate-950/90 backdrop-blur-2xl border-r border-indigo-500/20 hover:border-indigo-500/35 hover:shadow-[4px_0_30px_-4px_rgba(99,102,241,0.18)] transition-all duration-300 flex flex-col overflow-hidden`}>
-            <div className="h-16 flex items-center justify-between px-5 border-b border-indigo-500/20">
+          <aside className={`${sidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0 w-64 md:w-20'} fixed md:relative z-50 md:z-20 h-full aurora-sidebar backdrop-blur-2xl transition-all duration-300 flex flex-col overflow-hidden`}>
+            <div className="h-1 w-full bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500 shrink-0" />
+            <div className="h-16 flex items-center justify-between px-5 border-b border-indigo-500/25">
               <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/30 shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 via-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-lg shadow-fuchsia-500/30 shrink-0">
                     <MessageSquare className="w-5 h-5 text-white" />
                   </div>
-                  <span className={`font-black text-xl tracking-widest uppercase bg-gradient-to-r from-indigo-200 via-white to-pink-300 bg-clip-text text-transparent transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>CASAMOKO</span>
+                  <span className={`font-black text-xl tracking-widest uppercase bg-gradient-to-r from-cyan-300 via-indigo-200 to-pink-300 bg-clip-text text-transparent transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>CASAMOKO</span>
                 </div>
             </div>
 
@@ -3698,79 +3699,90 @@ System.out.println(response.body());`}</pre>
                 <>
                   <button 
                     onClick={() => handleNavClick('dashboard')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'dashboard' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Dashboard"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'dashboard' ? 'bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 text-white font-extrabold shadow-lg shadow-cyan-500/25 border-l-4 border-l-cyan-200' : 'text-slate-300 hover:bg-indigo-500/15 hover:text-white'}`}
                   >
-                    <TrendingUp className={`w-5 h-5 shrink-0 ${currentPage === 'dashboard' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <TrendingUp className={`w-5 h-5 shrink-0 ${currentPage === 'dashboard' ? 'text-white' : 'text-cyan-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Dashboard</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('campaigns')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'campaigns' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Campaigns & Queue"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'campaigns' ? 'bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 text-white font-extrabold shadow-lg shadow-purple-500/25 border-l-4 border-l-pink-200' : 'text-slate-300 hover:bg-purple-500/15 hover:text-white'}`}
                   >
-                    <Send className={`w-5 h-5 shrink-0 ${currentPage === 'campaigns' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <Send className={`w-5 h-5 shrink-0 ${currentPage === 'campaigns' ? 'text-white' : 'text-violet-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Campaigns & Queue</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('inbox')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'inbox' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Shortcode Messenger"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'inbox' ? 'bg-gradient-to-r from-rose-500 via-fuchsia-600 to-indigo-600 text-white font-extrabold shadow-lg shadow-fuchsia-500/30 border-l-4 border-l-amber-300' : 'text-slate-300 hover:bg-fuchsia-500/15 hover:text-white'}`}
                   >
-                    <Inbox className={`w-5 h-5 shrink-0 ${currentPage === 'inbox' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <Inbox className={`w-5 h-5 shrink-0 ${currentPage === 'inbox' ? 'text-white' : 'text-rose-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Shortcode Messenger</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('reports')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'reports' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Delivery Analytics"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'reports' ? 'bg-gradient-to-r from-emerald-500 via-teal-600 to-cyan-600 text-white font-extrabold shadow-lg shadow-emerald-500/25 border-l-4 border-l-emerald-200' : 'text-slate-300 hover:bg-emerald-500/15 hover:text-white'}`}
                   >
-                    <BarChart2 className={`w-5 h-5 shrink-0 ${currentPage === 'reports' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <BarChart2 className={`w-5 h-5 shrink-0 ${currentPage === 'reports' ? 'text-white' : 'text-emerald-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Delivery Analytics</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('contacts')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'contacts' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Contacts & Blocklist"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'contacts' ? 'bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 text-white font-extrabold shadow-lg shadow-sky-500/25 border-l-4 border-l-sky-200' : 'text-slate-300 hover:bg-sky-500/15 hover:text-white'}`}
                   >
-                    <Users className={`w-5 h-5 shrink-0 ${currentPage === 'contacts' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <Users className={`w-5 h-5 shrink-0 ${currentPage === 'contacts' ? 'text-white' : 'text-sky-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Contacts & Blocklist</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('finance')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'finance' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Wallet Ledger"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'finance' ? 'bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white font-extrabold shadow-lg shadow-amber-500/25 border-l-4 border-l-amber-200' : 'text-slate-300 hover:bg-amber-500/15 hover:text-white'}`}
                   >
-                    <Wallet className={`w-5 h-5 shrink-0 ${currentPage === 'finance' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <Wallet className={`w-5 h-5 shrink-0 ${currentPage === 'finance' ? 'text-white' : 'text-amber-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Wallet Ledger</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('team')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'team' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Team & Activity"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'team' ? 'bg-gradient-to-r from-teal-500 via-emerald-600 to-cyan-600 text-white font-extrabold shadow-lg shadow-teal-500/25 border-l-4 border-l-teal-200' : 'text-slate-300 hover:bg-teal-500/15 hover:text-white'}`}
                   >
-                    <Activity className={`w-5 h-5 shrink-0 ${currentPage === 'team' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <Activity className={`w-5 h-5 shrink-0 ${currentPage === 'team' ? 'text-white' : 'text-teal-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Team & Activity</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('shortcodes')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'shortcodes' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Shortcode Services"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'shortcodes' ? 'bg-gradient-to-r from-fuchsia-500 via-pink-600 to-rose-600 text-white font-extrabold shadow-lg shadow-pink-500/25 border-l-4 border-l-pink-200' : 'text-slate-300 hover:bg-pink-500/15 hover:text-white'}`}
                   >
-                    <MessageSquare className={`w-5 h-5 shrink-0 ${currentPage === 'shortcodes' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <MessageSquare className={`w-5 h-5 shrink-0 ${currentPage === 'shortcodes' ? 'text-white' : 'text-fuchsia-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Shortcode Services</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('sender_ids')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'sender_ids' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Sender ID Config"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'sender_ids' ? 'bg-gradient-to-r from-orange-500 via-rose-500 to-pink-600 text-white font-extrabold shadow-lg shadow-orange-500/25 border-l-4 border-l-orange-200' : 'text-slate-300 hover:bg-orange-500/15 hover:text-white'}`}
                   >
-                    <Sliders className={`w-5 h-5 shrink-0 ${currentPage === 'sender_ids' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <Sliders className={`w-5 h-5 shrink-0 ${currentPage === 'sender_ids' ? 'text-white' : 'text-orange-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Sender ID Config</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('templates')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'templates' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Dynamic Templates"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'templates' ? 'bg-gradient-to-r from-indigo-500 via-violet-600 to-purple-600 text-white font-extrabold shadow-lg shadow-indigo-500/25 border-l-4 border-l-indigo-200' : 'text-slate-300 hover:bg-indigo-500/15 hover:text-white'}`}
                   >
-                    <MessageSquareDashed className={`w-5 h-5 shrink-0 ${currentPage === 'templates' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <MessageSquareDashed className={`w-5 h-5 shrink-0 ${currentPage === 'templates' ? 'text-white' : 'text-indigo-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Dynamic Templates</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('developer')} 
-                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'developer' ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white font-extrabold shadow-lg shadow-indigo-500/30 border-l-4 border-l-cyan-400' : 'text-slate-400 hover:bg-slate-900/80 hover:text-white'}`}
+                    title="Developer APIs"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'developer' ? 'bg-gradient-to-r from-cyan-500 via-teal-500 to-emerald-500 text-white font-extrabold shadow-lg shadow-cyan-500/25 border-l-4 border-l-cyan-200' : 'text-slate-300 hover:bg-cyan-500/15 hover:text-white'}`}
                   >
-                    <TerminalSquare className={`w-5 h-5 shrink-0 ${currentPage === 'developer' ? 'text-cyan-300' : 'text-indigo-400'}`} />
+                    <TerminalSquare className={`w-5 h-5 shrink-0 ${currentPage === 'developer' ? 'text-white' : 'text-lime-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Developer APIs</span>
                   </button>
                 </>
@@ -3778,17 +3790,17 @@ System.out.println(response.body());`}</pre>
 
             </nav>
 
-            <div className="p-4 border-t border-slate-800/60 space-y-2">
+            <div className="p-4 border-t border-indigo-500/20 space-y-2">
               <button
                 onClick={toggleTheme}
-                className="w-full flex items-center gap-4 px-4 py-2.5 rounded-xl font-medium text-slate-300 hover:bg-slate-900 transition-all cursor-pointer"
+                className="w-full flex items-center gap-4 px-4 py-2.5 rounded-xl font-medium text-slate-200 hover:bg-indigo-500/15 transition-all cursor-pointer"
               >
                 {theme === 'dark' ? <Sun className="w-5 h-5 shrink-0 text-amber-400" /> : <Moon className="w-5 h-5 shrink-0 text-indigo-500" />}
                 <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
               </button>
               <button 
                 onClick={handleLogout}
-                className="w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium text-red-450 hover:bg-red-950/20 transition-all"
+                className="w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium text-rose-400 hover:bg-rose-500/15 transition-all"
               >
                 <LogOut className="w-5 h-5 shrink-0" />
                 <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Terminate Session</span>
@@ -3798,11 +3810,12 @@ System.out.println(response.body());`}</pre>
 
           {/* 2.2 MAIN BODY WORKSPACE CONTAINER */}
           <main className="flex-1 flex flex-col min-w-0 w-full bg-darkBg relative overflow-y-auto overflow-x-hidden">
-            <div className="absolute w-[300px] h-[300px] rounded-full bg-indigo-600/5 blur-3xl top-20 left-20 pointer-events-none"></div>
-            <div className="absolute w-[400px] h-[400px] rounded-full bg-blue-600/5 blur-3xl bottom-20 right-20 pointer-events-none"></div>
+            <div className="absolute w-[380px] h-[380px] rounded-full bg-indigo-500/15 blur-3xl top-10 left-10 pointer-events-none"></div>
+            <div className="absolute w-[420px] h-[420px] rounded-full bg-fuchsia-500/12 blur-3xl bottom-10 right-10 pointer-events-none"></div>
+            <div className="absolute w-[320px] h-[320px] rounded-full bg-cyan-500/10 blur-3xl top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
 
             {/* Header Navbar */}
-            <header className="h-16 bg-slate-950/85 backdrop-blur-xl border-b border-indigo-500/20 flex items-center justify-between px-4 md:px-8 sticky top-0 z-30 w-full shadow-xl">
+            <header className="h-16 aurora-header backdrop-blur-xl flex items-center justify-between px-4 md:px-8 sticky top-0 z-30 w-full">
               <div className="flex items-center gap-3 md:gap-4 flex-1 min-w-0">
                 <button 
                   onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -8424,10 +8437,25 @@ System.out.println(response.body());`}</pre>
                       }
                     };
 
+                    const avatarGradients = [
+                      'from-cyan-500 to-blue-600 shadow-cyan-500/25',
+                      'from-fuchsia-500 to-purple-600 shadow-fuchsia-500/25',
+                      'from-emerald-400 to-teal-600 shadow-emerald-500/25',
+                      'from-rose-500 to-orange-500 shadow-rose-500/25',
+                      'from-amber-400 to-pink-500 shadow-amber-500/25',
+                      'from-sky-400 to-indigo-600 shadow-sky-500/25',
+                    ];
+                    const getSenderGradient = (seed: string) => {
+                      let hash = 0;
+                      for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+                      return avatarGradients[hash % avatarGradients.length];
+                    };
+                    const todayChatsCount = baseTabChats.filter(c => c.isToday).length;
+
                     return (
-                      <div className="h-[80vh] flex flex-col bg-slate-900/60 backdrop-blur-2xl border border-indigo-500/20 rounded-3xl overflow-hidden animate-fade-in-up shadow-[0_16px_50px_rgba(0,0,0,0.7),0_0_35px_rgba(99,102,241,0.1)]">
+                      <div className="h-[80vh] flex flex-col aurora-inbox-shell backdrop-blur-2xl rounded-3xl overflow-hidden animate-fade-in-up">
                         {/* TOP PRESENTER SERVICE HEALTH & BROADCAST CONTROL BAR */}
-                        <div className="px-4 py-2.5 border-b border-slate-800/90 bg-slate-950/95 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                        <div className="px-4 py-2.5 border-b border-indigo-500/25 aurora-topbar flex flex-wrap items-center justify-between gap-2 shrink-0">
                           {/* Left: Gateway Live Status Pill & Latency */}
                           <div className="flex items-center gap-2.5 flex-wrap">
                             <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-extrabold border ${
@@ -8819,25 +8847,26 @@ System.out.println(response.body());`}</pre>
                                           {chatsByDate.map((group, gIdx) => (
                                             <div key={gIdx}>
                                               {/* Date Section Header Badge in Conversation List */}
-                                              <div className="sticky top-0 bg-slate-950/90 backdrop-blur-md px-4 py-1.5 text-[10px] font-extrabold text-indigo-300 border-y border-slate-800/60 uppercase tracking-wider flex items-center gap-1.5 z-10 shadow-sm">
-                                                <Calendar className="w-3 h-3 text-indigo-400" />
+                                              <div className="sticky top-0 bg-gradient-to-r from-indigo-950/95 via-cyan-950/85 to-fuchsia-950/90 backdrop-blur-md px-4 py-1.5 text-[10px] font-extrabold text-cyan-200 border-y border-indigo-500/25 uppercase tracking-wider flex items-center gap-1.5 z-10 shadow-sm">
+                                                <Calendar className="w-3 h-3 text-cyan-400" />
                                                 <span>{group.dateHeader}</span>
                                               </div>
 
                                               {group.chats.map(chat => {
                                                 const isThreadSelected = selectedThreadMsisdns.includes(chat.msisdn);
+                                                const senderGrad = getSenderGradient(String(chat.msisdn || chat.id));
 
                                                 return (
                                                   <div
                                                     key={chat.id}
-                                                    className={`w-full p-3.5 flex items-center gap-3 border-b border-slate-800/40 transition-all text-left group relative ${
+                                                    className={`w-full p-3.5 flex items-center gap-3 border-b border-indigo-500/15 transition-all text-left group relative ${
                                                       isThreadSelected
-                                                        ? 'bg-indigo-600/20 border-l-4 border-l-indigo-400'
+                                                        ? 'bg-indigo-600/25 border-l-4 border-l-indigo-400'
                                                         : selectedChatId === chat.id
-                                                          ? 'bg-indigo-600/15 border-l-4 border-l-cyan-400'
+                                                          ? 'bg-gradient-to-r from-cyan-500/20 via-indigo-500/15 to-transparent border-l-4 border-l-cyan-400'
                                                           : chat.unread
-                                                            ? 'bg-indigo-950/30 border-l-4 border-l-amber-400 hover:bg-indigo-950/50'
-                                                            : 'hover:bg-slate-800/40'
+                                                            ? 'bg-gradient-to-r from-indigo-600/15 via-fuchsia-600/10 to-transparent border-l-4 border-l-fuchsia-400 hover:from-indigo-600/25 hover:via-fuchsia-600/15'
+                                                            : 'hover:bg-indigo-500/10'
                                                     }`}
                                                   >
                                                     {/* Thread Multi-Select Checkbox */}
@@ -8873,27 +8902,25 @@ System.out.println(response.body());`}</pre>
                                                       }}
                                                       className="flex-1 flex items-center gap-3 min-w-0 cursor-pointer"
                                                     >
-                                                      <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border ${
-                                                        chat.unread ? 'bg-amber-500/20 border-amber-400/50' : 'bg-indigo-500/20 border-indigo-500/30'
-                                                      }`}>
-                                                        <User className={`w-4 h-4 ${chat.unread ? 'text-amber-300' : 'text-indigo-300'}`} />
+                                                      <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${senderGrad} flex items-center justify-center shrink-0 shadow-md ring-2 ${chat.unread ? 'ring-fuchsia-300/60' : 'ring-white/10'}`}>
+                                                        <User className="w-4 h-4 text-white" />
                                                       </div>
                                                       <div className="flex-1 min-w-0">
                                                         <div className="flex justify-between items-center gap-1 mb-0.5">
-                                                          <h4 className={`text-xs truncate ${chat.unread ? 'text-white font-black' : 'text-gray-300 font-bold'}`}>
+                                                          <h4 className={`text-xs truncate ${chat.unread ? 'text-white font-black' : 'text-gray-200 font-bold'}`}>
                                                             {chat.senderName ? chat.senderName : chat.msisdn}
                                                           </h4>
-                                                          <span className="text-[10px] font-mono text-slate-400 shrink-0">{chat.timeWithSeconds}</span>
+                                                          <span className="text-[10px] font-mono text-cyan-300/80 shrink-0">{chat.timeWithSeconds}</span>
                                                         </div>
                                                         <div className="flex items-center gap-1.5 mb-0.5">
                                                           {chat.senderName && (
                                                             <span className="text-[10px] font-mono text-slate-400 truncate">{chat.msisdn}</span>
                                                           )}
-                                                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 font-mono border border-slate-700">
+                                                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-200 font-mono border border-cyan-400/30">
                                                             #{chat.shortcode}
                                                           </span>
                                                           {chat.unread ? (
-                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-black border border-amber-500/40">
+                                                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-gradient-to-r from-rose-500 to-amber-500 text-white font-black shadow-sm">
                                                               {chat.unreadCount || 1} NEW
                                                             </span>
                                                           ) : (
@@ -9196,7 +9223,7 @@ System.out.println(response.body());`}</pre>
                                                       </div>
                                                     )}
 
-                                                    <div className={`rounded-2xl px-5 py-3 ${msg.dir === 'out' ? 'bg-indigo-600 text-white rounded-br-sm shadow-md' : 'bg-slate-800 text-gray-100 rounded-bl-sm border border-slate-700/80 shadow-md'}`}>
+                                                    <div className={`rounded-2xl px-5 py-3 ${msg.dir === 'out' ? 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white rounded-br-sm shadow-lg shadow-indigo-500/25' : 'bg-gradient-to-br from-slate-800/95 via-indigo-950/60 to-slate-900/95 text-slate-100 rounded-bl-sm border border-cyan-500/25 shadow-md'}`}>
                                                       <p className="text-sm sm:text-base leading-relaxed break-words">{msg.text}</p>
                                                     </div>
                                                     <span className="text-[10px] text-slate-400 mt-1 font-mono flex items-center gap-1.5">
@@ -9323,26 +9350,46 @@ System.out.println(response.body());`}</pre>
                                   );
                                 })()
                               ) : (
-                                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/30 via-slate-950 to-slate-950 relative overflow-hidden">
-                                  <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-indigo-600/30 via-violet-600/30 to-pink-500/30 border border-indigo-500/40 flex items-center justify-center shadow-[0_0_50px_rgba(99,102,241,0.25)] mb-6 animate-pulse">
-                                    <MessageSquare className="w-12 h-12 text-indigo-300 drop-shadow-[0_0_12px_rgba(165,180,252,0.8)]" />
+                                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-indigo-950/60 via-slate-900/80 to-fuchsia-950/55 relative overflow-hidden">
+                                  <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl pointer-events-none" />
+                                  <div className="absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-fuchsia-500/15 blur-3xl pointer-events-none" />
+
+                                  <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-cyan-500 via-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-[0_0_55px_rgba(168,85,247,0.4)] mb-6 animate-float-slow">
+                                    <MessageSquare className="w-11 h-11 text-white" />
                                   </div>
-                                  <h3 className="text-2xl font-black text-white tracking-wide mb-2 bg-gradient-to-r from-indigo-200 via-white to-pink-200 bg-clip-text text-transparent">
-                                    Shortcode Live Messenger
+                                  <h3 className="text-2xl sm:text-3xl font-black tracking-wide mb-2 bg-gradient-to-r from-cyan-300 via-white to-pink-300 bg-clip-text text-transparent">
+                                    Shortcode Live Studio
                                   </h3>
-                                  <p className="text-xs text-slate-400 leading-relaxed mb-6 font-medium max-w-sm">
-                                    Select a conversation on the left to reply, or switch to <strong className="text-indigo-300">Live Broadcast Feed</strong> above for a full-screen on-air listener stream.
+                                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mb-7 font-medium max-w-md">
+                                    Pick any listener conversation on the left to reply live, or switch to <strong className="text-cyan-300">Live Broadcast Feed</strong> for a full-screen on-air stream.
                                   </p>
+
+                                  {/* Live Colorful Studio Summary Tiles */}
+                                  <div className="grid grid-cols-3 gap-3 w-full max-w-md mb-7">
+                                    <div className="p-3.5 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-600/10 border border-cyan-400/30 shadow-lg">
+                                      <p className="text-xl font-black text-cyan-300 font-mono">{baseTabChats.length}</p>
+                                      <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-100/80 mt-0.5">Active Threads</p>
+                                    </div>
+                                    <div className="p-3.5 rounded-2xl bg-gradient-to-br from-rose-500/20 to-amber-500/10 border border-rose-400/30 shadow-lg">
+                                      <p className="text-xl font-black text-amber-300 font-mono">{totalUnreadMessages}</p>
+                                      <p className="text-[10px] font-bold uppercase tracking-wider text-rose-100/80 mt-0.5">Unread SMS</p>
+                                    </div>
+                                    <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-400/30 shadow-lg">
+                                      <p className="text-xl font-black text-emerald-300 font-mono">{todayChatsCount}</p>
+                                      <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100/80 mt-0.5">Today Active</p>
+                                    </div>
+                                  </div>
+
                                   <div className="flex items-center gap-3 flex-wrap justify-center">
                                     <button
                                       onClick={() => setInboxViewMode('live_feed')}
-                                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-indigo-600 hover:opacity-95 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg"
+                                      className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 via-fuchsia-600 to-indigo-600 hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-2 shadow-[0_0_25px_rgba(236,72,153,0.4)]"
                                     >
-                                      <Radio className="w-3.5 h-3.5" />
+                                      <Radio className="w-4 h-4" />
                                       <span>Open Live Broadcast Feed</span>
                                     </button>
-                                    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-900/90 border border-slate-800 text-xs text-indigo-300 shadow-inner">
-                                      <kbd className="px-2 py-0.5 bg-indigo-600/40 text-indigo-200 rounded border border-indigo-500/40 font-mono text-[10px] font-extrabold">Esc</kbd>
+                                    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-900/80 border border-indigo-400/30 text-xs text-cyan-200 shadow-inner">
+                                      <kbd className="px-2 py-0.5 bg-indigo-600/50 text-white rounded border border-indigo-400/50 font-mono text-[10px] font-extrabold">Esc</kbd>
                                       <span>Close active chat</span>
                                     </div>
                                   </div>

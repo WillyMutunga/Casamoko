@@ -4,11 +4,12 @@
 
 @layer base {
   body {
-    background-color: #060913;
+    background-color: #070b1a;
     background-image: 
-      radial-gradient(at 100% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 50%),
-      radial-gradient(at 0% 100%, rgba(139, 92, 246, 0.06) 0px, transparent 50%),
-      radial-gradient(at 50% 50%, rgba(236, 72, 153, 0.03) 0px, transparent 50%);
+      radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.22) 0px, transparent 48%),
+      radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.18) 0px, transparent 46%),
+      radial-gradient(at 100% 100%, rgba(236, 72, 153, 0.16) 0px, transparent 50%),
+      radial-gradient(at 0% 100%, rgba(16, 185, 129, 0.12) 0px, transparent 48%);
     background-attachment: fixed;
     color: #f8fafc;
     font-family: 'Inter', sans-serif;
@@ -20,6 +21,46 @@
     font-family: 'Outfit', sans-serif;
     font-weight: 700;
   }
+}
+
+.bg-darkBg {
+  background-color: #070b1a;
+  background-image:
+    radial-gradient(at 12% 10%, rgba(99, 102, 241, 0.16) 0px, transparent 45%),
+    radial-gradient(at 88% 12%, rgba(6, 182, 212, 0.14) 0px, transparent 45%),
+    radial-gradient(at 82% 88%, rgba(236, 72, 153, 0.12) 0px, transparent 48%),
+    radial-gradient(at 14% 90%, rgba(16, 185, 129, 0.10) 0px, transparent 45%);
+  background-attachment: fixed;
+}
+
+.aurora-sidebar {
+  background: linear-gradient(180deg, rgba(15, 23, 54, 0.94) 0%, rgba(12, 18, 42, 0.96) 55%, rgba(24, 15, 48, 0.95) 100%);
+  border-right: 1px solid rgba(129, 140, 248, 0.24);
+  box-shadow: 6px 0 36px -8px rgba(99, 102, 241, 0.25);
+}
+
+.aurora-header {
+  background: linear-gradient(90deg, rgba(15, 23, 54, 0.9) 0%, rgba(17, 24, 58, 0.88) 50%, rgba(30, 18, 58, 0.9) 100%);
+  border-bottom: 1px solid rgba(129, 140, 248, 0.25);
+  box-shadow: 0 8px 30px -10px rgba(99, 102, 241, 0.25);
+}
+
+.aurora-inbox-shell {
+  background: linear-gradient(145deg, rgba(16, 25, 58, 0.88) 0%, rgba(11, 17, 38, 0.94) 55%, rgba(28, 16, 52, 0.88) 100%);
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  box-shadow: 0 20px 60px -15px rgba(0, 0, 0, 0.7), 0 0 40px -10px rgba(99, 102, 241, 0.28), 0 0 30px -12px rgba(236, 72, 153, 0.18);
+}
+
+.aurora-topbar {
+  background: linear-gradient(90deg, rgba(30, 27, 75, 0.85) 0%, rgba(15, 23, 48, 0.92) 50%, rgba(59, 16, 72, 0.75) 100%);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Fix native select dropdown option text visibility across all OS & browsers */
@@ -380,14 +421,35 @@ html.light button.bg-gradient-to-r.from-rose-600 * {
 }
 
 /* Smooth glass surface elevation in Light Mode */
-html.light aside {
-  background-color: #ffffff !important;
-  border-right-color: #e2e8f0 !important;
-  box-shadow: 4px 0 24px -6px rgba(15, 23, 42, 0.06) !important;
+html.light .bg-darkBg {
+  background-color: #f4f7ff !important;
+  background-image:
+    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.10) 0px, transparent 48%),
+    radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.09) 0px, transparent 46%),
+    radial-gradient(at 100% 100%, rgba(236, 72, 153, 0.08) 0px, transparent 50%),
+    radial-gradient(at 0% 100%, rgba(16, 185, 129, 0.07) 0px, transparent 48%) !important;
 }
 
-html.light header {
-  background-color: rgba(255, 255, 255, 0.92) !important;
-  border-bottom-color: #e2e8f0 !important;
-  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.06) !important;
+html.light aside,
+html.light .aurora-sidebar {
+  background: linear-gradient(180deg, #ffffff 0%, #f8faff 65%, #fdf6ff 100%) !important;
+  border-right-color: #dbe4ff !important;
+  box-shadow: 6px 0 24px -8px rgba(79, 70, 229, 0.08) !important;
+}
+
+html.light header,
+html.light .aurora-header {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.94) 0%, rgba(245, 248, 255, 0.94) 60%, rgba(253, 244, 255, 0.94) 100%) !important;
+  border-bottom-color: #dbe4ff !important;
+  box-shadow: 0 4px 20px -4px rgba(79, 70, 229, 0.08) !important;
+}
+
+html.light .aurora-inbox-shell {
+  background: linear-gradient(145deg, #ffffff 0%, #f8faff 60%, #fef7ff 100%) !important;
+  border-color: #dbe4ff !important;
+  box-shadow: 0 18px 45px -12px rgba(79, 70, 229, 0.12) !important;
+}
+
+html.light .aurora-topbar {
+  background: linear-gradient(90deg, #eef2ff 0%, #f0f9ff 50%, #fdf2f8 100%) !important;
 }
