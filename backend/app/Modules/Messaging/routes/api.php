@@ -322,6 +322,154 @@ Route::get('/system/debug-messages', function() {
     return \App\Modules\Messaging\Models\IncomingMessage::orderBy('id', 'desc')->take(5)->get();
 });
 
+// One-time idempotent recovery of missed Safaricom MO messages from laravel.log
+Route::get('/system/recover-mo-from-logs', function (\Illuminate\Http\Request $request) {
+    if ($request->query('secret') !== 'upgrade123') {
+        return response()->json(['error' => 'UNAUTHORIZED'], 403);
+    }
+
+    $logFile = storage_path('logs/laravel.log');
+    if (!file_exists($logFile)) {
+        return response()->json(['status' => 'EMPTY', 'message' => 'laravel.log not found']);
+    }
+
+    $shortcodes = \App\Modules\Messaging\Models\Shortcode::where('shortcode', '20606')->get();
+    if ($shortcodes->isEmpty()) {
+        $shortcodes = \App\Modules\Messaging\Models\Shortcode::take(5)->get();
+    }
+    if ($shortcodes->isEmpty()) {
+        return response()->json(['error' => 'NO_SHORTCODE_REGISTERED'], 404);
+    }
+    $shortcodeIds = $shortcodes->pluck('id');
+    $defaultShortcode = $shortcodes->first();
+    $wildcardKeyword = \App\Modules\Messaging\Models\Keyword::whereIn('shortcode_id', $shortcodeIds)
+        ->where('keyword', '*')
+        ->first();
+
+    $recovered = [];
+    $skippedDuplicates = 0;
+    $scannedWebhooks = 0;
+
+    $fp = fopen($logFile, 'r');
+    if (!$fp) {
+        return response()->json(['error' => 'UNABLE_TO_READ_LOG'], 500);
+    }
+
+    while (($line = fgets($fp)) !== false) {
+        if (!str_contains($line, 'Safaricom DSDP Webhook Received:')) {
+            continue;
+        }
+        $scannedWebhooks++;
+
+        $logTimestamp = null;
+        if (preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]/', $line, $tsMatch)) {
+            $logTimestamp = $tsMatch[1];
+        }
+
+        $jsonStart = strpos($line, '{');
+        if ($jsonStart === false) {
+            continue;
+        }
+        $payload = json_decode(substr($line, $jsonStart), true);
+        if (!is_array($payload)) {
+            continue;
+        }
+
+        $msisdn = null;
+        $messageText = null;
+        $linkId = null;
+        $payloadType = null;
+
+        $data = $payload['requestParam']['data'] ?? [];
+        foreach ($data as $item) {
+            if (!isset($item['name']) || !isset($item['value'])) continue;
+            $name = strtoupper($item['name']);
+            $val = $item['value'];
+            if ($name === 'MSISDN') {
+                $msisdn = $val;
+            } elseif (in_array($name, ['USER_DATA', 'SMS', 'CONTENT', 'MESSAGE'])) {
+                $messageText = $val;
+            } elseif ($name === 'LINKID') {
+                $linkId = $val;
+            } elseif ($name === 'TYPE') {
+                $payloadType = strtoupper((string) $val);
+            }
+        }
+
+        if ($payloadType === 'PAYMENT' || !$msisdn || trim((string) $messageText) === '') {
+            continue;
+        }
+
+        $cleanMsisdn = preg_replace('/[^0-9]/', '', (string) $msisdn);
+        if (str_starts_with($cleanMsisdn, '0')) {
+            $cleanMsisdn = '254' . substr($cleanMsisdn, 1);
+        }
+        $messageText = trim((string) $messageText);
+        $msisdnHash = \App\Modules\Contacts\Models\Contact::hashMsisdn($cleanMsisdn);
+
+        // Deduplicate by link_id or (msisdn + message + timestamp)
+        $existsQuery = \App\Modules\Messaging\Models\IncomingMessage::query();
+        if ($linkId) {
+            $exists = $existsQuery->where('link_id', $linkId)->exists();
+        } else {
+            $exists = $existsQuery->where('msisdn', $cleanMsisdn)
+                ->where('message', $messageText)
+                ->when($logTimestamp, fn($q) => $q->where('created_at', $logTimestamp))
+                ->exists();
+        }
+        if ($exists) {
+            $skippedDuplicates++;
+            continue;
+        }
+
+        $words = explode(' ', $messageText);
+        $firstWord = strtoupper($words[0]);
+        $matchedKeyword = \App\Modules\Messaging\Models\Keyword::whereIn('shortcode_id', $shortcodeIds)
+            ->whereRaw('UPPER(keyword) = ?', [$firstWord])
+            ->first() ?? $wildcardKeyword;
+
+        $targetShortcode = ($matchedKeyword && $matchedKeyword->shortcode) ? $matchedKeyword->shortcode : $defaultShortcode;
+        $clientAccountId = ($matchedKeyword && $matchedKeyword->client_account_id)
+            ? $matchedKeyword->client_account_id
+            : ($targetShortcode->client_account_id ?: (\App\Modules\Accounts\Models\ClientAccount::value('id') ?? 1));
+
+        $ts = $logTimestamp ? \Carbon\Carbon::parse($logTimestamp) : now();
+
+        $msg = new \App\Modules\Messaging\Models\IncomingMessage([
+            'shortcode_id' => $targetShortcode->id,
+            'keyword_id' => $matchedKeyword ? $matchedKeyword->id : null,
+            'client_account_id' => $clientAccountId,
+            'msisdn' => $cleanMsisdn,
+            'msisdn_hash' => $msisdnHash,
+            'message' => $messageText,
+            'link_id' => $linkId,
+            'is_read' => false,
+            'is_archived' => false,
+            'is_deleted' => false,
+        ]);
+        $msg->created_at = $ts;
+        $msg->updated_at = $ts;
+        $msg->save();
+
+        $recovered[] = [
+            'id' => $msg->id,
+            'msisdn' => $cleanMsisdn,
+            'message' => $messageText,
+            'timestamp' => $ts->toDateTimeString(),
+        ];
+    }
+
+    fclose($fp);
+
+    return response()->json([
+        'status' => 'SUCCESS',
+        'scanned_webhook_lines' => $scannedWebhooks,
+        'recovered_count' => count($recovered),
+        'skipped_duplicates' => $skippedDuplicates,
+        'recovered_preview' => array_slice($recovered, -20),
+    ]);
+});
+
 // Architecture Upgrade Route (Run once)
 Route::get('/system/setup-radio-architecture', function() {
     $shortcode = \App\Modules\Messaging\Models\Shortcode::where('shortcode', '20606')->first();
