@@ -193,6 +193,10 @@ class ShortcodeController extends Controller
         $offerCode = null;
         $offerName = null;
         $payloadType = null;
+        $paymentErrorCode = null;
+        $paymentDescription = null;
+        $paymentStatus = null;
+        $chargeAmount = null;
         $msisdn = null;
         $messageText = null;
         $linkId = null;
@@ -220,6 +224,14 @@ class ShortcodeController extends Controller
                     $offerName = (string) $val;
                 } elseif ($name === 'TYPE') {
                     $payloadType = strtoupper((string) $val);
+                } elseif ($name === 'ERRORCODE') {
+                    $paymentErrorCode = (string) $val;
+                } elseif ($name === 'DESCRIPTION') {
+                    $paymentDescription = (string) $val;
+                } elseif ($name === 'STATUS') {
+                    $paymentStatus = (string) $val;
+                } elseif ($name === 'CHARGEAMOUNT') {
+                    $chargeAmount = (float) $val;
                 }
             }
 
@@ -280,8 +292,31 @@ class ShortcodeController extends Controller
             flush();
         }
 
-        // 3. Process MO in background (skip pure PAYMENT status notifications that carry no SMS text)
-        if ($payloadType !== 'PAYMENT' && $shortcodeText && $msisdn && trim((string) $messageText) !== '') {
+        // 3. Process in background: isolate PAYMENT failures to Super Admin audit table; process normal MOs into inbox
+        if ($payloadType === 'PAYMENT' && $msisdn && ($paymentErrorCode || strcasecmp((string) $paymentStatus, 'Failure') === 0)) {
+            try {
+                $this->ensureFailedAttemptsTableExists();
+                $cleanMsisdn = preg_replace('/[^0-9]/', '', (string) $msisdn);
+                if (str_starts_with($cleanMsisdn, '0')) {
+                    $cleanMsisdn = '254' . substr($cleanMsisdn, 1);
+                }
+                \App\Modules\Messaging\Models\ShortcodeFailedAttempt::firstOrCreate(
+                    ['request_id' => (string) $requestId],
+                    [
+                        'msisdn' => $cleanMsisdn,
+                        'shortcode' => (string) ($shortcodeText ?: '20606'),
+                        'offer_code' => $offerCode,
+                        'offer_name' => $offerName,
+                        'charge_amount' => $chargeAmount ?? 1.50,
+                        'error_code' => $paymentErrorCode ?: '4012',
+                        'description' => $paymentDescription ?: 'Charging: Insufficient Funds',
+                        'status' => $paymentStatus ?: 'Failure',
+                    ]
+                );
+            } catch (\Throwable $e) {
+                Log::error("Deferred failed-attempt log error: " . $e->getMessage());
+            }
+        } elseif ($payloadType !== 'PAYMENT' && $shortcodeText && $msisdn && trim((string) $messageText) !== '') {
             try {
                 $requestIp = $request->ip();
                 $this->processMO($shortcodeText, $msisdn, $messageText, $requestIp, null, $linkId);
@@ -1264,5 +1299,251 @@ class ShortcodeController extends Controller
                 'error_detail' => $e->getMessage()
             ]);
         }
+    }
+
+    /**
+     * Ensure isolated shortcode_failed_attempts table exists (cached 24h).
+     */
+    private function ensureFailedAttemptsTableExists(): void
+    {
+        if (\Illuminate\Support\Facades\Cache::get('casamoko_failed_attempts_table_v1')) {
+            return;
+        }
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasTable('shortcode_failed_attempts')) {
+                \Illuminate\Support\Facades\Schema::create('shortcode_failed_attempts', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    $table->id();
+                    $table->string('msisdn', 32)->index();
+                    $table->string('shortcode', 24)->default('20606');
+                    $table->string('offer_code', 64)->nullable();
+                    $table->string('offer_name', 160)->nullable();
+                    $table->decimal('charge_amount', 10, 2)->default(1.50);
+                    $table->string('error_code', 32)->nullable()->index();
+                    $table->string('description', 255)->nullable();
+                    $table->string('status', 32)->default('Failure');
+                    $table->string('request_id', 128)->nullable()->index();
+                    $table->timestamps();
+                    $table->index(['created_at', 'error_code'], 'idx_sfa_created_error');
+                });
+            }
+            \Illuminate\Support\Facades\Cache::put('casamoko_failed_attempts_table_v1', true, 86400);
+        } catch (\Throwable $e) {
+            Log::error('ensureFailedAttemptsTableExists error: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * SUPER_ADMIN ONLY: List isolated failed/blocked MO charging attempts with summary KPIs.
+     */
+    public function adminListFailedAttempts(Request $request)
+    {
+        $this->ensureFailedAttemptsTableExists();
+
+        $search = trim((string) $request->query('search', ''));
+        $errorCode = trim((string) $request->query('error_code', ''));
+        $limit = max(25, min(500, (int) $request->query('limit', 200)));
+
+        $baseQuery = \App\Modules\Messaging\Models\ShortcodeFailedAttempt::query();
+
+        $totalFailed = (clone $baseQuery)->count();
+        $todayFailed = (clone $baseQuery)->where('created_at', '>=', now()->startOfDay())->count();
+        $uniqueNumbers = (clone $baseQuery)->distinct('msisdn')->count('msisdn');
+        $missedRevenue = (float) ((clone $baseQuery)->sum('charge_amount') ?? 0);
+
+        $errorBreakdown = (clone $baseQuery)
+            ->selectRaw('error_code, description, COUNT(*) as count')
+            ->groupBy('error_code', 'description')
+            ->orderByDesc('count')
+            ->limit(10)
+            ->get();
+
+        $topRepeatNumbers = (clone $baseQuery)
+            ->selectRaw('msisdn, COUNT(*) as attempts, MAX(created_at) as last_attempt')
+            ->groupBy('msisdn')
+            ->orderByDesc('attempts')
+            ->limit(10)
+            ->get();
+
+        $filteredQuery = (clone $baseQuery);
+        if ($search !== '') {
+            $filteredQuery->where(function ($q) use ($search) {
+                $q->where('msisdn', 'like', "%{$search}%")
+                  ->orWhere('description', 'like', "%{$search}%")
+                  ->orWhere('offer_name', 'like', "%{$search}%")
+                  ->orWhere('error_code', 'like', "%{$search}%");
+            });
+        }
+        if ($errorCode !== '' && $errorCode !== 'ALL') {
+            $filteredQuery->where('error_code', $errorCode);
+        }
+
+        $records = $filteredQuery
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
+            ->limit($limit)
+            ->get()
+            ->map(function ($row) {
+                $eatTime = $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->setTimezone('Africa/Nairobi')->format('Y-m-d H:i:s')
+                    : '';
+                return [
+                    'id' => $row->id,
+                    'msisdn' => $row->msisdn,
+                    'shortcode' => $row->shortcode,
+                    'offer_code' => $row->offer_code,
+                    'offer_name' => $row->offer_name,
+                    'charge_amount' => (float) $row->charge_amount,
+                    'error_code' => $row->error_code,
+                    'description' => $row->description,
+                    'status' => $row->status,
+                    'request_id' => $row->request_id,
+                    'timestamp_eat' => $eatTime,
+                    'created_at' => $row->created_at ? $row->created_at->toIso8601String() : null,
+                ];
+            });
+
+        return response()->json([
+            'status' => 'SUCCESS',
+            'summary' => [
+                'total_failed' => $totalFailed,
+                'today_failed' => $todayFailed,
+                'unique_numbers' => $uniqueNumbers,
+                'missed_revenue_kes' => round($missedRevenue, 2),
+                'error_breakdown' => $errorBreakdown,
+                'top_repeat_numbers' => $topRepeatNumbers,
+            ],
+            'records' => $records,
+        ]);
+    }
+
+    /**
+     * SUPER_ADMIN ONLY: Backfill historical failed/blocked MO callbacks from storage/logs/laravel.log.
+     */
+    public function adminBackfillFailedAttempts(Request $request)
+    {
+        $this->ensureFailedAttemptsTableExists();
+
+        $logFile = storage_path('logs/laravel.log');
+        if (!file_exists($logFile)) {
+            return response()->json(['status' => 'EMPTY', 'imported' => 0, 'skipped' => 0]);
+        }
+
+        $fp = fopen($logFile, 'r');
+        if (!$fp) {
+            return response()->json(['error' => 'UNABLE_TO_READ_LOG'], 500);
+        }
+
+        $imported = 0;
+        $skipped = 0;
+
+        while (($line = fgets($fp)) !== false) {
+            if (!str_contains($line, 'Safaricom DSDP Webhook Received:')) continue;
+            if (strpos($line, 'Insufficient Funds') === false && strpos($line, '4012') === false && strpos($line, '"Status","value":"Failure"') === false) {
+                continue;
+            }
+
+            $ts = now();
+            if (preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]/', $line, $tm)) {
+                try {
+                    $ts = \Carbon\Carbon::createFromFormat('Y-m-d H:i:s', $tm[1], 'UTC');
+                } catch (\Throwable $e) {
+                    $ts = now();
+                }
+            }
+
+            $pos = strpos($line, '{');
+            if ($pos === false) continue;
+            $payload = json_decode(substr($line, $pos), true);
+            if (!is_array($payload)) continue;
+
+            $map = [];
+            foreach ($payload['requestParam']['data'] ?? [] as $d) {
+                if (isset($d['name']) && isset($d['value'])) {
+                    $map[strtoupper($d['name'])] = $d['value'];
+                }
+            }
+
+            $msisdnRaw = $map['MSISDN'] ?? null;
+            if (!$msisdnRaw) continue;
+
+            $cleanMsisdn = preg_replace('/[^0-9]/', '', (string) $msisdnRaw);
+            if (str_starts_with($cleanMsisdn, '0')) {
+                $cleanMsisdn = '254' . substr($cleanMsisdn, 1);
+            }
+
+            $requestId = (string) ($payload['requestId'] ?? '');
+            $exists = $requestId !== ''
+                ? \App\Modules\Messaging\Models\ShortcodeFailedAttempt::where('request_id', $requestId)->exists()
+                : \App\Modules\Messaging\Models\ShortcodeFailedAttempt::where('msisdn', $cleanMsisdn)->where('created_at', $ts)->exists();
+
+            if ($exists) {
+                $skipped++;
+                continue;
+            }
+
+            $offerName = (string) ($map['OFFERNAME'] ?? '');
+            $shortcode = '20606';
+            if ($offerName && preg_match('/^(\d{4,6})\b/', $offerName, $m)) {
+                $shortcode = $m[1];
+            }
+
+            $rec = new \App\Modules\Messaging\Models\ShortcodeFailedAttempt([
+                'msisdn' => $cleanMsisdn,
+                'shortcode' => $shortcode,
+                'offer_code' => (string) ($map['OFFERCODE'] ?? '300002857'),
+                'offer_name' => $offerName ?: '20606_ENE SMS_ksh1.5_OnDemand',
+                'charge_amount' => (float) ($map['CHARGEAMOUNT'] ?? 1.50),
+                'error_code' => (string) ($map['ERRORCODE'] ?? '4012'),
+                'description' => (string) ($map['DESCRIPTION'] ?? 'Charging: Insufficient Funds'),
+                'status' => (string) ($map['STATUS'] ?? 'Failure'),
+                'request_id' => $requestId ?: null,
+            ]);
+            $rec->created_at = $ts;
+            $rec->updated_at = $ts;
+            $rec->save();
+            $imported++;
+        }
+
+        fclose($fp);
+
+        return response()->json([
+            'status' => 'SUCCESS',
+            'imported' => $imported,
+            'skipped' => $skipped,
+        ]);
+    }
+
+    /**
+     * SUPER_ADMIN ONLY: Export isolated failed/blocked MO attempts as CSV.
+     */
+    public function adminExportFailedAttempts(Request $request)
+    {
+        $this->ensureFailedAttemptsTableExists();
+
+        $rows = \App\Modules\Messaging\Models\ShortcodeFailedAttempt::orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $filename = 'super_admin_blocked_mo_report_' . date('Y-m-d') . '.csv';
+        return response()->streamDownload(function () use ($rows) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['#', 'Timestamp_EAT', 'MSISDN', 'Shortcode', 'OfferCode', 'OfferName', 'ChargeAmount_KES', 'ErrorCode', 'Description', 'RequestId']);
+            foreach ($rows as $idx => $r) {
+                $eat = $r->created_at ? \Carbon\Carbon::parse($r->created_at)->setTimezone('Africa/Nairobi')->format('Y-m-d H:i:s') : '';
+                fputcsv($out, [
+                    $idx + 1,
+                    $eat,
+                    $r->msisdn,
+                    $r->shortcode,
+                    $r->offer_code,
+                    $r->offer_name,
+                    $r->charge_amount,
+                    $r->error_code,
+                    $r->description,
+                    $r->request_id,
+                ]);
+            }
+            fclose($out);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

@@ -602,6 +602,11 @@ Route::middleware(['auth:sanctum', 'tenant.active', 'admin.password.expiry', 'ro
         Route::get('/admin/routes/balance', [\App\Modules\Messaging\Controllers\RouteController::class, 'getGatewayBalance']);
         Route::put('/admin/routes/{id}', [\App\Modules\Messaging\Controllers\RouteController::class, 'update']);
         Route::post('/admin/routes/{id}/test', [\App\Modules\Messaging\Controllers\RouteController::class, 'test']);
+
+        // SUPER_ADMIN ONLY: Isolated Blocked / Failed MO Charging Audit
+        Route::get('/admin/failed-mo', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'adminListFailedAttempts']);
+        Route::post('/admin/failed-mo/backfill', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'adminBackfillFailedAttempts']);
+        Route::get('/admin/failed-mo/export', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'adminExportFailedAttempts']);
 });
 
 

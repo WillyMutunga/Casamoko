@@ -229,6 +229,21 @@ export default function App() {
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [cmdPaletteQuery, setCmdPaletteQuery] = useState('');
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+
+  // SUPER_ADMIN Isolated Blocked / Failed MO Audit State
+  const [failedMoSummary, setFailedMoSummary] = useState<any>({
+    total_failed: 0,
+    today_failed: 0,
+    unique_numbers: 0,
+    missed_revenue_kes: 0,
+    error_breakdown: [],
+    top_repeat_numbers: [],
+  });
+  const [failedMoRecords, setFailedMoRecords] = useState<any[]>([]);
+  const [failedMoLoading, setFailedMoLoading] = useState(false);
+  const [failedMoBackfilling, setFailedMoBackfilling] = useState(false);
+  const [failedMoSearch, setFailedMoSearch] = useState('');
+  const [failedMoErrorFilter, setFailedMoErrorFilter] = useState('ALL');
   
   // Auth Form State
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -779,6 +794,71 @@ export default function App() {
       if (interval) clearInterval(interval);
     };
   }, [currentPage, token, inboxPaused, fetchInboxMessages]);
+
+  // SUPER_ADMIN Isolated Failed MO Audit Handlers
+  const fetchFailedMoAttempts = useCallback(async (searchVal?: string, errVal?: string) => {
+    if (!token || user?.role_tier !== 'SUPER_ADMIN') return;
+    setFailedMoLoading(true);
+    try {
+      const q = new URLSearchParams();
+      const s = searchVal !== undefined ? searchVal : failedMoSearch;
+      const e = errVal !== undefined ? errVal : failedMoErrorFilter;
+      if (s.trim()) q.set('search', s.trim());
+      if (e && e !== 'ALL') q.set('error_code', e);
+      const res = await apiClient.get(`/messaging/admin/failed-mo?${q.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.data?.summary) setFailedMoSummary(res.data.summary);
+      if (Array.isArray(res.data?.records)) setFailedMoRecords(res.data.records);
+    } catch (err: any) {
+      console.error('Failed to fetch blocked MO logs', err);
+      toast.error(err.response?.data?.message || 'Could not load blocked MO audit logs');
+    } finally {
+      setFailedMoLoading(false);
+    }
+  }, [token, user, failedMoSearch, failedMoErrorFilter]);
+
+  const handleBackfillFailedMo = async () => {
+    if (!token || user?.role_tier !== 'SUPER_ADMIN') return;
+    setFailedMoBackfilling(true);
+    try {
+      const res = await apiClient.post('/messaging/admin/failed-mo/backfill', {}, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      toast.success(`Synced logs: ${res.data?.imported ?? 0} imported, ${res.data?.skipped ?? 0} already recorded.`);
+      fetchFailedMoAttempts();
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Log backfill failed');
+    } finally {
+      setFailedMoBackfilling(false);
+    }
+  };
+
+  const handleExportFailedMoCsv = async () => {
+    if (!token || user?.role_tier !== 'SUPER_ADMIN') return;
+    try {
+      const res = await apiClient.get('/messaging/admin/failed-mo/export', {
+        headers: { Authorization: `Bearer ${token}` },
+        responseType: 'blob'
+      });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `blocked_mo_audit_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.parentNode?.removeChild(link);
+      toast.success('Blocked MO CSV report downloaded!');
+    } catch (err: any) {
+      toast.error('Failed to export blocked MO CSV');
+    }
+  };
+
+  useEffect(() => {
+    if (currentPage === 'failed_mo' && user?.role_tier === 'SUPER_ADMIN' && token) {
+      fetchFailedMoAttempts();
+    }
+  }, [currentPage, user, token, fetchFailedMoAttempts]);
 
   // Auto-scroll active chat or live broadcast feed when new messages arrive
   useEffect(() => {
@@ -3657,6 +3737,14 @@ System.out.println(response.body());`}</pre>
                     <Inbox className={`w-5 h-5 shrink-0 ${currentPage === 'inbox' ? 'text-cyan-300' : 'text-indigo-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Shortcode Messenger</span>
                   </button>
+                  <button 
+                    onClick={() => handleNavClick('failed_mo')} 
+                    title="Blocked / Failed MO Audit (Super Admin Only)"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'failed_mo' ? 'bg-gradient-to-r from-rose-600 via-orange-500 to-amber-500 text-white font-extrabold shadow-lg shadow-rose-500/30 border-l-4 border-l-amber-200' : 'text-slate-300 hover:bg-rose-500/15 hover:text-white'}`}
+                  >
+                    <AlertTriangle className={`w-5 h-5 shrink-0 ${currentPage === 'failed_mo' ? 'text-white' : 'text-rose-400'}`} />
+                    <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Blocked / Failed MO</span>
+                  </button>
                 </>
               )}
 
@@ -4010,17 +4098,30 @@ System.out.println(response.body());`}</pre>
                 </>
               )}
               {user.role_tier === 'SUPER_ADMIN' && (
-                <button
-                  onClick={() => handleNavClick('compliance')}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
-                    currentPage === 'compliance'
-                      ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
-                      : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Sender Approvals</span>
-                </button>
+                <>
+                  <button
+                    onClick={() => handleNavClick('compliance')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                      currentPage === 'compliance'
+                        ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
+                        : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Sender Approvals</span>
+                  </button>
+                  <button
+                    onClick={() => handleNavClick('failed_mo')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                      currentPage === 'failed_mo'
+                        ? 'bg-gradient-to-r from-rose-600 to-amber-500 text-white border-amber-300 shadow-md'
+                        : 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/40'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Blocked / Failed MO</span>
+                  </button>
+                </>
               )}
             </div>
 
@@ -4032,6 +4133,214 @@ System.out.println(response.body());`}</pre>
               {/* --- I. SUPER_ADMIN INTERFACES --- */}
               {user.role_tier === 'SUPER_ADMIN' && (
                 <>
+                  {/* I.0 SUPER_ADMIN ISOLATED BLOCKED / FAILED MO AUDIT */}
+                  {currentPage === 'failed_mo' && (
+                    <div className="space-y-6 animate-fade-in-up">
+                      {/* Header & Action Controls */}
+                      <div className="glass-panel p-6 rounded-3xl border border-rose-500/30 flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-600 via-orange-500 to-amber-400 flex items-center justify-center shadow-lg shadow-rose-500/30 shrink-0">
+                            <AlertTriangle className="w-6 h-6 text-white" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h2 className="text-xl font-black text-white">Blocked / Failed Shortcode MO Audit</h2>
+                              <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black uppercase tracking-wider">
+                                Super Admin Only
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 mt-1">
+                              Isolated from presenters &amp; clients. Tracks every carrier-rejected MO SMS (e.g. Safaricom ErrorCode 4012 – Insufficient Funds).
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            onClick={handleBackfillFailedMo}
+                            disabled={failedMoBackfilling}
+                            className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${failedMoBackfilling ? 'animate-spin' : ''}`} />
+                            <span>{failedMoBackfilling ? 'Syncing Logs...' : 'Sync Historical Logs'}</span>
+                          </button>
+                          <button
+                            onClick={() => fetchFailedMoAttempts()}
+                            disabled={failedMoLoading}
+                            className="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-400/40 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${failedMoLoading ? 'animate-spin' : ''}`} />
+                            <span>Refresh</span>
+                          </button>
+                          <button
+                            onClick={handleExportFailedMoCsv}
+                            className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-500/25"
+                          >
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                            <span>Export CSV</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 4 Colorful Accountability KPI Cards */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                        <div className="glass-panel p-5 rounded-2xl border border-rose-500/30 glow-card">
+                          <p className="text-[11px] font-bold uppercase tracking-widest text-rose-400 mb-1">Total Blocked Attempts</p>
+                          <p className="text-3xl font-black font-mono text-white">{(failedMoSummary.total_failed || 0).toLocaleString()}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">All carrier-rejected MO SMS</p>
+                        </div>
+                        <div className="glass-panel p-5 rounded-2xl border border-amber-500/30 glow-card">
+                          <p className="text-[11px] font-bold uppercase tracking-widest text-amber-400 mb-1">Blocked Today</p>
+                          <p className="text-3xl font-black font-mono text-amber-300">{(failedMoSummary.today_failed || 0).toLocaleString()}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">Since 00:00 server time</p>
+                        </div>
+                        <div className="glass-panel p-5 rounded-2xl border border-cyan-500/30 glow-card">
+                          <p className="text-[11px] font-bold uppercase tracking-widest text-cyan-400 mb-1">Unique Listeners Affected</p>
+                          <p className="text-3xl font-black font-mono text-cyan-300">{(failedMoSummary.unique_numbers || 0).toLocaleString()}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">Distinct mobile subscribers</p>
+                        </div>
+                        <div className="glass-panel p-5 rounded-2xl border border-fuchsia-500/30 glow-card">
+                          <p className="text-[11px] font-bold uppercase tracking-widest text-fuchsia-400 mb-1">Missed Revenue Estimate</p>
+                          <p className="text-3xl font-black font-mono text-fuchsia-300">Ksh {(failedMoSummary.missed_revenue_kes || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">Unbilled MO charge volume</p>
+                        </div>
+                      </div>
+
+                      {/* Failure Reasons & Top Repeat Numbers */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div className="glass-panel p-5 rounded-2xl border border-indigo-500/25">
+                          <h3 className="text-sm font-black text-white mb-3 flex items-center gap-2">
+                            <BarChart2 className="w-4 h-4 text-rose-400" /> Failure Reason Breakdown
+                          </h3>
+                          <div className="space-y-2">
+                            {(failedMoSummary.error_breakdown || []).length === 0 ? (
+                              <p className="text-xs text-slate-500 py-4 text-center">No blocked attempts recorded yet. Click "Sync Historical Logs" above to import from laravel.log.</p>
+                            ) : (
+                              (failedMoSummary.error_breakdown || []).map((err: any, idx: number) => (
+                                <div key={idx} className="flex items-center justify-between p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-mono font-black border border-rose-500/40 shrink-0">
+                                      {err.error_code || 'ERR'}
+                                    </span>
+                                    <span className="text-slate-200 font-semibold truncate">{err.description || 'Charging Failed'}</span>
+                                  </div>
+                                  <span className="font-mono font-black text-amber-300 shrink-0 ml-2">{err.count}</span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="glass-panel p-5 rounded-2xl border border-indigo-500/25">
+                          <h3 className="text-sm font-black text-white mb-3 flex items-center gap-2">
+                            <Users className="w-4 h-4 text-cyan-400" /> Top Repeat Affected Numbers
+                          </h3>
+                          <div className="space-y-2 max-h-56 overflow-y-auto">
+                            {(failedMoSummary.top_repeat_numbers || []).length === 0 ? (
+                              <p className="text-xs text-slate-500 py-4 text-center">No repeat numbers recorded yet.</p>
+                            ) : (
+                              (failedMoSummary.top_repeat_numbers || []).map((num: any, idx: number) => (
+                                <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
+                                  <button
+                                    onClick={() => { setFailedMoSearch(num.msisdn); fetchFailedMoAttempts(num.msisdn, failedMoErrorFilter); }}
+                                    className="font-mono font-bold text-cyan-300 hover:underline"
+                                  >
+                                    {num.msisdn}
+                                  </button>
+                                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono font-black border border-amber-500/30">
+                                    {num.attempts} attempts
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Searchable Live Blocked Attempts Table */}
+                      <div className="glass-panel rounded-3xl border border-indigo-500/25 overflow-hidden">
+                        <div className="p-4 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+                          <h3 className="text-sm font-black text-white">Blocked / Failed MO Callback Ledger ({failedMoRecords.length})</h3>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={failedMoSearch}
+                                onChange={(e) => setFailedMoSearch(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === 'Enter') fetchFailedMoAttempts(failedMoSearch, failedMoErrorFilter); }}
+                                placeholder="Filter by phone or error..."
+                                className="pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 outline-none w-56"
+                              />
+                            </div>
+                            <button
+                              onClick={() => fetchFailedMoAttempts(failedMoSearch, failedMoErrorFilter)}
+                              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+                            >
+                              Search
+                            </button>
+                            {failedMoSearch && (
+                              <button
+                                onClick={() => { setFailedMoSearch(''); setFailedMoErrorFilter('ALL'); fetchFailedMoAttempts('', 'ALL'); }}
+                                className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-900/90 text-slate-300 uppercase font-mono text-[10px] border-b border-slate-800">
+                              <tr>
+                                <th className="py-3 px-4">Time (EAT)</th>
+                                <th className="py-3 px-4">Phone Number</th>
+                                <th className="py-3 px-4">Shortcode / Offer</th>
+                                <th className="py-3 px-4">Attempted Charge</th>
+                                <th className="py-3 px-4">Error Code</th>
+                                <th className="py-3 px-4">Carrier Reason</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/60">
+                              {failedMoLoading ? (
+                                <tr>
+                                  <td colSpan={6} className="py-10 text-center text-slate-400">Loading blocked MO audit records...</td>
+                                </tr>
+                              ) : failedMoRecords.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="py-10 text-center text-slate-500">
+                                    No blocked attempts found. Click <strong>Sync Historical Logs</strong> to import past 4012 failures from laravel.log.
+                                  </td>
+                                </tr>
+                              ) : (
+                                failedMoRecords.map((rec: any) => (
+                                  <tr key={rec.id} className="hover:bg-indigo-500/10 transition-colors">
+                                    <td className="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">{rec.timestamp_eat}</td>
+                                    <td className="py-3 px-4 font-mono font-bold text-cyan-300 whitespace-nowrap">{rec.msisdn}</td>
+                                    <td className="py-3 px-4 text-slate-300">
+                                      <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 font-mono text-[10px] border border-cyan-500/30 mr-1.5">
+                                        #{rec.shortcode || '20606'}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400">{rec.offer_name || rec.offer_code}</span>
+                                    </td>
+                                    <td className="py-3 px-4 font-mono font-bold text-amber-300">KES {Number(rec.charge_amount || 1.5).toFixed(2)}</td>
+                                    <td className="py-3 px-4">
+                                      <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-mono font-black border border-rose-500/40">
+                                        {rec.error_code || '4012'}
+                                      </span>
+                                    </td>
+                                    <td className="py-3 px-4 text-slate-200">{rec.description || 'Charging: Insufficient Funds'}</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* I.1 SUPER_ADMIN SYSTEM OVERVIEW */}
                   {currentPage === 'dashboard' && (
                     <div className="space-y-8">
@@ -9479,6 +9788,7 @@ System.out.println(response.body());`}</pre>
                 { label: 'Team & Activity Logs', desc: 'Manage corporate sub-users and audit trail', tag: 'Admin', run: () => handleNavClick('team') },
               ] : []),
               ...(user.role_tier === 'SUPER_ADMIN' ? [
+                { label: 'Blocked / Failed MO Audit', desc: 'Super Admin isolated tracker for low-airtime (4012) & rejected MO SMS', tag: 'Super Admin', run: () => handleNavClick('failed_mo') },
                 { label: 'Manage Resellers', desc: 'Create and configure reseller accounts & markups', tag: 'Admin', run: () => handleNavClick('resellers') },
                 { label: 'Client Balances', desc: 'Inspect and adjust client wallets & status', tag: 'Admin', run: () => handleNavClick('accounts') },
                 { label: 'Sender Approvals', desc: 'Approve or reject pending MNO Sender IDs', tag: 'Compliance', run: () => handleNavClick('compliance') },
