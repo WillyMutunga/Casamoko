@@ -99,8 +99,67 @@ select option:checked {
   50% { transform: translateY(-6px); }
 }
 
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
 .animate-float-slow {
   animation: floatSlow 4s ease-in-out infinite;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.2s ease-out both;
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-scale-in {
+  animation: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Tactile interactive polish across buttons, inputs & tables */
+html {
+  scroll-behavior: smooth;
+}
+
+button, a, select, input, textarea {
+  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(99, 102, 241, 0.65);
+  outline-offset: 2px;
+}
+
+table tbody tr {
+  transition: background-color 150ms ease;
 }
 
 /* Light Theme Modern Design System Overrides */
@@ -300,4 +359,35 @@ html.light .bg-red-950\/40,
 html.light .bg-red-500\/10 {
   background-color: #fee2e2 !important;
   color: #991b1b !important;
+}
+
+/* Preserve crisp white text inside solid/gradient accent buttons in Light Mode */
+html.light .bg-indigo-600,
+html.light .bg-indigo-600 *,
+html.light .bg-indigo-500,
+html.light .bg-indigo-500 *,
+html.light .bg-emerald-600,
+html.light .bg-emerald-600 *,
+html.light .bg-rose-600,
+html.light .bg-rose-600 *,
+html.light .bg-red-600,
+html.light .bg-red-600 *,
+html.light button.bg-gradient-to-r.from-indigo-600,
+html.light button.bg-gradient-to-r.from-indigo-600 *,
+html.light button.bg-gradient-to-r.from-rose-600,
+html.light button.bg-gradient-to-r.from-rose-600 * {
+  color: #ffffff !important;
+}
+
+/* Smooth glass surface elevation in Light Mode */
+html.light aside {
+  background-color: #ffffff !important;
+  border-right-color: #e2e8f0 !important;
+  box-shadow: 4px 0 24px -6px rgba(15, 23, 42, 0.06) !important;
+}
+
+html.light header {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+  border-bottom-color: #e2e8f0 !important;
+  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.06) !important;
 }

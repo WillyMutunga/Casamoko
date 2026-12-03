@@ -224,6 +224,11 @@ export default function App() {
   const inboxInFlightRef = useRef(false);
   const chatScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const liveFeedScrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Interactive Command Palette (Ctrl+K) & Quick Help State
+  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const [cmdPaletteQuery, setCmdPaletteQuery] = useState('');
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   
   // Auth Form State
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -932,16 +937,30 @@ const getChatDateHeader = (timestampStr: string) => {
     
   }, [threadedConversations]);
 
-  // Listen for Escape key to close active chat panel
+  // Global keyboard shortcuts: Ctrl+K / Cmd+K for Quick Jump Command Palette, Esc to close modals/chat
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (isLoggedIn) {
+          e.preventDefault();
+          setCmdPaletteOpen(prev => !prev);
+          setCmdPaletteQuery('');
+        }
+        return;
+      }
       if (e.key === 'Escape') {
-        setSelectedChatId(null);
+        if (cmdPaletteOpen) {
+          setCmdPaletteOpen(false);
+        } else if (showShortcutsModal) {
+          setShowShortcutsModal(false);
+        } else {
+          setSelectedChatId(null);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isLoggedIn, cmdPaletteOpen, showShortcutsModal]);
 
   // Message Deletion & Archival Action Handlers
   const handleDeleteSingleMessage = async (id: number, type: string) => {
@@ -3867,6 +3886,24 @@ System.out.println(response.body());`}</pre>
                 )}
 
                 <button 
+                  onClick={() => { setCmdPaletteOpen(true); setCmdPaletteQuery(''); }}
+                  title="Quick Jump & Actions (Ctrl+K)"
+                  className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-800/80 hover:border-indigo-500/50 text-slate-400 hover:text-white text-xs font-medium transition-all shadow-sm cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5 text-indigo-400" />
+                  <span className="hidden lg:inline">Quick Jump...</span>
+                  <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-slate-800 text-indigo-300 border border-slate-700">Ctrl K</kbd>
+                </button>
+
+                <button 
+                  onClick={() => setShowShortcutsModal(true)}
+                  title="Keyboard Shortcuts & Quick Support"
+                  className="w-8 h-8 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-800/80 hover:border-indigo-500/50 text-slate-300 hover:text-white transition-all shadow-sm flex items-center justify-center cursor-pointer text-xs font-black"
+                >
+                  ?
+                </button>
+
+                <button 
                   onClick={toggleTheme}
                   title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
                   className="p-2 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-800/80 hover:border-indigo-500/50 text-slate-300 hover:text-white transition-all shadow-sm flex items-center justify-center cursor-pointer ml-1"
@@ -3896,8 +3933,86 @@ System.out.println(response.body());`}</pre>
               </div>
             </header>
 
+            {/* Interactive Quick-Action Ribbon */}
+            <div className="px-4 md:px-8 pt-4 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar z-10">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 shrink-0 mr-1">Quick Actions:</span>
+              <button
+                onClick={() => { handleNavClick('inbox'); setInboxViewMode('live_feed'); }}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                  currentPage === 'inbox' && inboxViewMode === 'live_feed'
+                    ? 'bg-gradient-to-r from-rose-600 to-indigo-600 text-white border-rose-400/50 shadow-md'
+                    : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5 text-rose-400" />
+                <span>Live Broadcast Feed</span>
+                {inboxHealth.unreadCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-500/25 text-amber-300 text-[10px] font-black">
+                    {inboxHealth.unreadCount}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => { handleNavClick('inbox'); setInboxViewMode('threads'); }}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                  currentPage === 'inbox' && inboxViewMode === 'threads'
+                    ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
+                    : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
+                }`}
+              >
+                <Inbox className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Shortcode Inbox</span>
+              </button>
+              <button
+                onClick={() => handleNavClick('campaigns')}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                  currentPage === 'campaigns'
+                    ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
+                    : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
+                }`}
+              >
+                <Send className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Send Campaign</span>
+              </button>
+              {user.role_tier === 'CLIENT' && (
+                <>
+                  <button
+                    onClick={() => handleNavClick('contacts')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                      currentPage === 'contacts'
+                        ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
+                        : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5 text-violet-400" />
+                    <span>Contacts</span>
+                  </button>
+                  <button
+                    onClick={() => setTopupDrawerOpen(true)}
+                    className="px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40 transition-all"
+                  >
+                    <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>M-Pesa Top Up</span>
+                  </button>
+                </>
+              )}
+              {user.role_tier === 'SUPER_ADMIN' && (
+                <button
+                  onClick={() => handleNavClick('compliance')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                    currentPage === 'compliance'
+                      ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
+                      : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border-slate-800'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Sender Approvals</span>
+                </button>
+              )}
+            </div>
+
             {/* Scrollable Main Content Frame */}
-            <div className="flex-1 p-4 md:p-8 space-y-8 relative z-10 min-w-0 w-full">
+            <div className="flex-1 p-4 md:p-8 pb-24 md:pb-8 space-y-8 relative z-10 min-w-0 w-full">
 
               {/* ========================================== */}
               {/* ========================================== */}
@@ -9242,8 +9357,52 @@ System.out.println(response.body());`}</pre>
 
             </div>
 
+            {/* Mobile Bottom Navigation Bar */}
+            <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-xl border-t border-indigo-500/20 px-2 py-2 flex items-center justify-around shadow-2xl">
+              <button
+                onClick={() => handleNavClick('dashboard')}
+                className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold ${currentPage === 'dashboard' ? 'text-indigo-400 bg-indigo-500/15' : 'text-slate-400'}`}
+              >
+                <Activity className="w-4 h-4" />
+                <span>Home</span>
+              </button>
+              <button
+                onClick={() => handleNavClick('campaigns')}
+                className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold ${currentPage === 'campaigns' ? 'text-indigo-400 bg-indigo-500/15' : 'text-slate-400'}`}
+              >
+                <Send className="w-4 h-4" />
+                <span>Send</span>
+              </button>
+              <button
+                onClick={() => handleNavClick('inbox')}
+                className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold relative ${currentPage === 'inbox' ? 'text-indigo-400 bg-indigo-500/15' : 'text-slate-400'}`}
+              >
+                <Inbox className="w-4 h-4" />
+                <span>Inbox</span>
+                {inboxHealth.unreadCount > 0 && (
+                  <span className="absolute -top-0.5 right-1 w-4 h-4 rounded-full bg-amber-500 text-slate-950 text-[9px] font-black flex items-center justify-center">
+                    {inboxHealth.unreadCount > 9 ? '9+' : inboxHealth.unreadCount}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => { setCmdPaletteOpen(true); setCmdPaletteQuery(''); }}
+                className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold text-slate-400"
+              >
+                <Search className="w-4 h-4" />
+                <span>Jump</span>
+              </button>
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold text-slate-400"
+              >
+                <Menu className="w-4 h-4" />
+                <span>Menu</span>
+              </button>
+            </nav>
+
             {/* Dashboard App Sticky Footer Section */}
-            <footer className="sticky bottom-0 left-0 right-0 w-full border-t border-slate-800/80 bg-slate-950/95 backdrop-blur-md py-3.5 px-6 text-center text-xs text-gray-400 flex flex-col sm:flex-row items-center justify-between gap-2 z-40 shrink-0 shadow-2xl mt-auto">
+            <footer className="hidden md:flex sticky bottom-0 left-0 right-0 w-full border-t border-slate-800/80 bg-slate-950/95 backdrop-blur-md py-3.5 px-6 text-center text-xs text-gray-400 flex-col sm:flex-row items-center justify-between gap-2 z-40 shrink-0 shadow-2xl mt-auto">
               <p className="font-medium text-gray-300">
                 © {new Date().getFullYear()} <span className="text-white font-bold">Casamoko Contractors LTD</span>. All rights reserved.
               </p>
@@ -9252,6 +9411,141 @@ System.out.println(response.body());`}</pre>
               </p>
             </footer>
           </main>
+
+          {/* Interactive Command Palette Modal (Ctrl+K) */}
+          {cmdPaletteOpen && (() => {
+            const q = cmdPaletteQuery.trim().toLowerCase();
+            const actions: { label: string; desc: string; tag: string; run: () => void }[] = [
+              { label: 'Live Broadcast Feed', desc: 'Open real-time on-air incoming SMS stream', tag: 'Broadcast', run: () => { handleNavClick('inbox'); setInboxViewMode('live_feed'); } },
+              { label: 'Shortcode Messenger (Threads)', desc: 'View two-way SMS conversations and send replies', tag: 'Inbox', run: () => { handleNavClick('inbox'); setInboxViewMode('threads'); } },
+              { label: 'Dashboard Overview', desc: 'View live metrics, revenue, and activity', tag: 'Page', run: () => handleNavClick('dashboard') },
+              { label: 'Bulk Campaigns & Queue', desc: 'Create, schedule, and monitor bulk SMS campaigns', tag: 'Messaging', run: () => handleNavClick('campaigns') },
+              ...(user.role_tier === 'CLIENT' ? [
+                { label: 'Contacts & Blocklist', desc: 'Manage subscriber groups, CSV imports, and opt-outs', tag: 'Contacts', run: () => handleNavClick('contacts') },
+                { label: 'Delivery Analytics & Reports', desc: 'Inspect delivery rates and export CSV logs', tag: 'Analytics', run: () => handleNavClick('reports') },
+                { label: 'Wallet Ledger & Billing', desc: 'View transactions, invoices, and credit history', tag: 'Finance', run: () => handleNavClick('finance') },
+                { label: 'Top Up Wallet (M-Pesa STK)', desc: 'Add SMS credits instantly via M-Pesa', tag: 'Action', run: () => setTopupDrawerOpen(true) },
+                { label: 'Shortcode Services & Keywords', desc: 'Configure shortcode keywords and auto-replies', tag: 'Config', run: () => handleNavClick('shortcodes') },
+                { label: 'Sender ID Configuration', desc: 'Request or manage custom alphanumeric Sender IDs', tag: 'Config', run: () => handleNavClick('sender_ids') },
+                { label: 'Dynamic Templates', desc: 'Create reusable SMS templates with placeholders', tag: 'Templates', run: () => handleNavClick('templates') },
+                { label: 'Developer APIs & Webhooks', desc: 'Manage API keys and webhook endpoints', tag: 'Dev', run: () => handleNavClick('developer') },
+                { label: 'Team & Activity Logs', desc: 'Manage corporate sub-users and audit trail', tag: 'Admin', run: () => handleNavClick('team') },
+              ] : []),
+              ...(user.role_tier === 'SUPER_ADMIN' ? [
+                { label: 'Manage Resellers', desc: 'Create and configure reseller accounts & markups', tag: 'Admin', run: () => handleNavClick('resellers') },
+                { label: 'Client Balances', desc: 'Inspect and adjust client wallets & status', tag: 'Admin', run: () => handleNavClick('accounts') },
+                { label: 'Sender Approvals', desc: 'Approve or reject pending MNO Sender IDs', tag: 'Compliance', run: () => handleNavClick('compliance') },
+                { label: 'SMPP Routing', desc: 'Manage carrier binds and least-cost routing', tag: 'Network', run: () => handleNavClick('routing') },
+                { label: 'Security Audits', desc: 'Review login attempt logs and IP activity', tag: 'Security', run: () => handleNavClick('audit') },
+              ] : []),
+              ...(user.role_tier === 'RESELLER' ? [
+                { label: 'Onboarded Clients', desc: 'Manage your sub-clients and credit limits', tag: 'Reseller', run: () => handleNavClick('clients') },
+              ] : []),
+              { label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, desc: 'Toggle between Light and Dark interface modes', tag: 'Theme', run: () => toggleTheme() },
+              { label: 'Account Profile Settings', desc: 'Update your name, email, or password', tag: 'Account', run: () => { setEditProfileName(user.name); setEditProfileEmail(user.email); setIsProfileModalOpen(true); } },
+            ];
+            const matches = actions.filter(a => !q || a.label.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q) || a.tag.toLowerCase().includes(q));
+
+            return (
+              <div
+                onClick={() => setCmdPaletteOpen(false)}
+                className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-md flex items-start justify-center pt-[12vh] px-4 animate-fade-in"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-xl glass-panel border border-indigo-500/30 rounded-2xl overflow-hidden shadow-2xl animate-scale-in"
+                >
+                  <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-800/80">
+                    <Search className="w-5 h-5 text-indigo-400 shrink-0" />
+                    <input
+                      autoFocus
+                      type="text"
+                      value={cmdPaletteQuery}
+                      onChange={(e) => setCmdPaletteQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && matches.length > 0) {
+                          matches[0].run();
+                          setCmdPaletteOpen(false);
+                        }
+                      }}
+                      placeholder="Type a page or action (e.g. Live Broadcast, Campaigns, Top Up, Theme)..."
+                      className="flex-1 bg-transparent text-sm text-white outline-none border-none"
+                    />
+                    <kbd className="px-2 py-0.5 text-[10px] font-mono rounded bg-slate-800 text-slate-400 border border-slate-700">Esc</kbd>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+                    {matches.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">No matching commands found.</div>
+                    ) : (
+                      matches.map((item, idx) => (
+                        <button
+                          key={idx}
+                          onClick={() => {
+                            item.run();
+                            setCmdPaletteOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl hover:bg-indigo-600/20 text-left transition-all group"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-white group-hover:text-indigo-300 truncate">{item.label}</p>
+                            <p className="text-[11px] text-slate-400 truncate">{item.desc}</p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-indigo-300 text-[10px] font-bold border border-slate-700 shrink-0">
+                            {item.tag}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Quick Help & Keyboard Shortcuts Modal */}
+          {showShortcutsModal && (
+            <div
+              onClick={() => setShowShortcutsModal(false)}
+              className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md glass-panel border border-indigo-500/30 rounded-2xl p-6 shadow-2xl animate-scale-in space-y-5"
+              >
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <h3 className="text-base font-black text-white">Shortcuts &amp; Quick Support</h3>
+                  <button onClick={() => setShowShortcutsModal(false)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60">
+                    <span className="text-slate-300">Open Quick Jump Command Palette</span>
+                    <kbd className="px-2 py-0.5 rounded bg-slate-800 text-indigo-300 font-mono font-bold border border-slate-700">Ctrl + K</kbd>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60">
+                    <span className="text-slate-300">Close Active Chat / Modal</span>
+                    <kbd className="px-2 py-0.5 rounded bg-slate-800 text-indigo-300 font-mono font-bold border border-slate-700">Esc</kbd>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="text-slate-300">Send Reply in Shortcode Messenger</span>
+                    <kbd className="px-2 py-0.5 rounded bg-slate-800 text-indigo-300 font-mono font-bold border border-slate-700">Enter</kbd>
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2 text-xs">
+                  <p className="font-bold text-white">Need Live Assistance?</p>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <a href="https://wa.me/254742765445" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 font-bold inline-flex items-center gap-1.5">
+                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp Support
+                    </a>
+                    <a href="tel:+254742765445" className="px-3 py-1.5 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 font-bold inline-flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5" /> +254 742 765 445
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 
