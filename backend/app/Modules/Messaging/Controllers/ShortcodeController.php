@@ -190,6 +190,9 @@ class ShortcodeController extends Controller
         Log::info('Safaricom DSDP Webhook Received: ', $payload);
         
         $shortcodeText = null;
+        $offerCode = null;
+        $offerName = null;
+        $payloadType = null;
         $msisdn = null;
         $messageText = null;
         $linkId = null;
@@ -209,8 +212,14 @@ class ShortcodeController extends Controller
                     $messageText = $val;
                 } elseif ($name === 'LINKID') {
                     $linkId = $val;
-                } elseif (in_array($name, ['DA', 'SHORTCODE', 'OFFERCODE'])) {
+                } elseif (in_array($name, ['DA', 'SHORTCODE'])) {
                     $shortcodeText = $val;
+                } elseif ($name === 'OFFERCODE') {
+                    $offerCode = (string) $val;
+                } elseif ($name === 'OFFERNAME') {
+                    $offerName = (string) $val;
+                } elseif ($name === 'TYPE') {
+                    $payloadType = strtoupper((string) $val);
                 }
             }
 
@@ -218,12 +227,20 @@ class ShortcodeController extends Controller
             foreach ($additionalData as $item) {
                 if (!isset($item['name']) || !isset($item['value'])) continue;
                 $name = strtoupper($item['name']);
-                if ($name === 'DA') {
+                if (in_array($name, ['DA', 'SHORTCODE'])) {
                     $shortcodeText = $item['value'];
-                } elseif ($name === 'SMS') {
+                } elseif (in_array($name, ['SMS', 'USER_DATA'])) {
                     $messageText = $item['value'];
                 }
             }
+        }
+
+        // Resolve actual shortcode from OfferName prefix (e.g. "20606_ENE SMS_ksh1.5_OnDemand" -> "20606") or known OfferCode map
+        if (!$shortcodeText && $offerName && preg_match('/^(\d{4,6})\b/', $offerName, $m)) {
+            $shortcodeText = $m[1];
+        }
+        if (!$shortcodeText && $offerCode && in_array($offerCode, ['300002857', '300000863'], true)) {
+            $shortcodeText = '20606';
         }
 
         // Greedy fallback extraction across all supported aggregators
@@ -263,8 +280,8 @@ class ShortcodeController extends Controller
             flush();
         }
 
-        // 3. Process MO in background
-        if ($shortcodeText && $msisdn && $messageText) {
+        // 3. Process MO in background (skip pure PAYMENT status notifications that carry no SMS text)
+        if ($payloadType !== 'PAYMENT' && $shortcodeText && $msisdn && trim((string) $messageText) !== '') {
             try {
                 $requestIp = $request->ip();
                 $this->processMO($shortcodeText, $msisdn, $messageText, $requestIp, null, $linkId);
@@ -290,7 +307,15 @@ class ShortcodeController extends Controller
 
         $shortcodes = Shortcode::where('shortcode', $shortcodeText)->get();
         if ($shortcodes->isEmpty()) {
-            return response()->json(['error' => 'SHORTCODE_NOT_FOUND', 'message' => "Shortcode '{$shortcodeText}' is not registered on this system."], 404);
+            Log::warning("processMO: Shortcode '{$shortcodeText}' not found directly; falling back to default shortcode '20606'.");
+            $shortcodes = Shortcode::where('shortcode', '20606')->get();
+            if ($shortcodes->isEmpty()) {
+                $shortcodes = Shortcode::take(5)->get();
+            }
+            if ($shortcodes->isEmpty()) {
+                Log::error("processMO: No shortcodes registered in database at all.");
+                return response()->json(['error' => 'SHORTCODE_NOT_FOUND', 'message' => "Shortcode '{$shortcodeText}' is not registered on this system."], 404);
+            }
         }
         $shortcodeIds = $shortcodes->pluck('id');
         $shortcode = $shortcodes->first(); // Default fallback
@@ -332,11 +357,14 @@ class ShortcodeController extends Controller
                 $clientAccount = $activeSession->clientAccount;
                 $shortcode = $activeSession->shortcode;
             } else {
-                $clientAccount = $clientAccountFallback;
+                $clientAccount = $clientAccountFallback
+                    ?? $shortcode->clientAccount
+                    ?? \App\Modules\Accounts\Models\ClientAccount::first();
             }
         }
 
         if (!$clientAccount) {
+            Log::error("processMO: CLIENT_CONTEXT_NOT_FOUND for msisdn {$msisdn} on shortcode {$shortcodeText}");
             return response()->json(['error' => 'CLIENT_CONTEXT_NOT_FOUND'], 400);
         }
 
@@ -367,7 +395,13 @@ class ShortcodeController extends Controller
             'msisdn' => $msisdn,
             'msisdn_hash' => $msisdnHash,
             'message' => $messageText,
+            'link_id' => $linkId,
+            'is_read' => false,
+            'is_archived' => false,
+            'is_deleted' => false,
         ]);
+
+        Log::info("processMO: Saved IncomingMessage #{$incoming->id} from {$msisdn} (client #{$clientAccount->id}, shortcode {$shortcode->shortcode})");
 
         $actionType = 'WEBHOOK';
         $replyText = null;
