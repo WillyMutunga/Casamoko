@@ -470,6 +470,112 @@ Route::get('/system/recover-mo-from-logs', function (\Illuminate\Http\Request $r
     ]);
 });
 
+// Export 100% of blocked low-airtime (ErrorCode 4012 / Insufficient Funds) MO callbacks from entire laravel.log
+Route::get('/system/export-blocked-mo', function (\Illuminate\Http\Request $request) {
+    if ($request->query('secret') !== 'upgrade123') {
+        return response()->json(['error' => 'UNAUTHORIZED'], 403);
+    }
+
+    $logFile = storage_path('logs/laravel.log');
+    if (!file_exists($logFile)) {
+        return response()->json(['status' => 'EMPTY', 'message' => 'laravel.log not found']);
+    }
+
+    $fp = fopen($logFile, 'r');
+    if (!$fp) {
+        return response()->json(['error' => 'UNABLE_TO_READ_LOG'], 500);
+    }
+
+    $rows = [];
+    $uniqueMsisdns = [];
+
+    while (($line = fgets($fp)) !== false) {
+        if (strpos($line, 'Insufficient Funds') === false && strpos($line, '4012') === false) {
+            continue;
+        }
+        if (!str_contains($line, 'Safaricom DSDP Webhook Received:')) {
+            continue;
+        }
+
+        $utcTs = '';
+        $eatTs = '';
+        if (preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]/', $line, $tm)) {
+            $utcTs = $tm[1];
+            try {
+                $eatTs = \Carbon\Carbon::createFromFormat('Y-m-d H:i:s', $utcTs, 'UTC')
+                    ->setTimezone('Africa/Nairobi')
+                    ->format('Y-m-d H:i:s');
+            } catch (\Throwable $e) {
+                $eatTs = $utcTs;
+            }
+        }
+
+        $pos = strpos($line, '{');
+        $payload = $pos !== false ? json_decode(substr($line, $pos), true) : [];
+        if (!is_array($payload)) {
+            continue;
+        }
+
+        $map = [];
+        foreach ($payload['requestParam']['data'] ?? [] as $d) {
+            if (isset($d['name']) && isset($d['value'])) {
+                $map[$d['name']] = $d['value'];
+            }
+        }
+
+        $msisdn = (string) ($map['Msisdn'] ?? 'N/A');
+        if ($msisdn !== 'N/A') {
+            $uniqueMsisdns[$msisdn] = ($uniqueMsisdns[$msisdn] ?? 0) + 1;
+        }
+
+        $rows[] = [
+            'timestamp_eat' => $eatTs,
+            'timestamp_utc' => $utcTs,
+            'msisdn' => $msisdn,
+            'offer_code' => (string) ($map['OfferCode'] ?? ''),
+            'offer_name' => (string) ($map['OfferName'] ?? ''),
+            'charge_amount' => (string) ($map['ChargeAmount'] ?? '1.5'),
+            'error_code' => (string) ($map['ErrorCode'] ?? '4012'),
+            'description' => (string) ($map['Description'] ?? 'Charging: Insufficient Funds'),
+            'request_id' => (string) ($payload['requestId'] ?? ''),
+        ];
+    }
+
+    fclose($fp);
+
+    if (strtolower((string) $request->query('format', 'csv')) === 'json') {
+        arsort($uniqueMsisdns);
+        return response()->json([
+            'status' => 'SUCCESS',
+            'total_blocked' => count($rows),
+            'unique_numbers_count' => count($uniqueMsisdns),
+            'top_repeat_numbers' => array_slice($uniqueMsisdns, 0, 25, true),
+            'records' => $rows,
+        ]);
+    }
+
+    $filename = 'blocked_mo_insufficient_funds_' . date('Y-m-d') . '.csv';
+    return response()->streamDownload(function () use ($rows) {
+        $out = fopen('php://output', 'w');
+        fputcsv($out, ['#', 'Timestamp_EAT', 'Timestamp_UTC', 'MSISDN', 'OfferCode', 'OfferName', 'ChargeAmount_KES', 'ErrorCode', 'Description', 'RequestId']);
+        foreach ($rows as $idx => $r) {
+            fputcsv($out, [
+                $idx + 1,
+                $r['timestamp_eat'],
+                $r['timestamp_utc'],
+                $r['msisdn'],
+                $r['offer_code'],
+                $r['offer_name'],
+                $r['charge_amount'],
+                $r['error_code'],
+                $r['description'],
+                $r['request_id'],
+            ]);
+        }
+        fclose($out);
+    }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+});
+
 // Architecture Upgrade Route (Run once)
 Route::get('/system/setup-radio-architecture', function() {
     $shortcode = \App\Modules\Messaging\Models\Shortcode::where('shortcode', '20606')->first();
