@@ -266,33 +266,7 @@ class ShortcodeController extends Controller
         
         if (!$linkId) $linkId = $payload['linkId'] ?? $payload['link_id'] ?? $payload['correlator'] ?? $payload['requestId'] ?? null;
 
-        // Safaricom DSDP v1.1 Compliant Acknowledgement Payload
-        $acknowledgement = response()->json([
-            'requestId' => (string) $requestId,
-            'responseId' => 'cp_' . $requestId,
-            'responseTimeStamp' => date('YmdHis'),
-            'operation' => 'CP_NOTIFICATION',
-            'responseParam' => [
-                'status' => '0',
-                'statusCode' => '0000',
-                'description' => 'Success'
-            ]
-        ]);
-
-        // 1. Send the compliance response to Safaricom DSDP server immediately
-        $acknowledgement->send();
-
-        // 2. Flush and close HTTP connection so Safaricom receives HTTP 200 without waiting
-        if (function_exists('fastcgi_finish_request')) {
-            fastcgi_finish_request();
-        } else {
-            while (ob_get_level() > 0) {
-                ob_end_flush();
-            }
-            flush();
-        }
-
-        // 3. Process in background: isolate PAYMENT failures to Super Admin audit table; process normal MOs into inbox
+        // Process synchronously BEFORE returning HTTP 200 so LiteSpeed never terminates the worker before DB commit
         if ($payloadType === 'PAYMENT' && $msisdn && ($paymentErrorCode || strcasecmp((string) $paymentStatus, 'Failure') === 0)) {
             try {
                 $this->ensureFailedAttemptsTableExists();
@@ -314,19 +288,29 @@ class ShortcodeController extends Controller
                     ]
                 );
             } catch (\Throwable $e) {
-                Log::error("Deferred failed-attempt log error: " . $e->getMessage());
+                Log::error("Failed-attempt log error: " . $e->getMessage());
             }
         } elseif ($payloadType !== 'PAYMENT' && $shortcodeText && $msisdn && trim((string) $messageText) !== '') {
             try {
                 $requestIp = $request->ip();
                 $this->processMO($shortcodeText, $msisdn, $messageText, $requestIp, null, $linkId);
-            } catch (\Exception $e) {
-                Log::error("Deferred processMO Error: " . $e->getMessage());
+            } catch (\Throwable $e) {
+                Log::error("processMO Error: " . $e->getMessage());
             }
         }
 
-        // 4. Exit script cleanly
-        exit;
+        // Return Safaricom DSDP v1.1 Compliant Acknowledgement Payload
+        return response()->json([
+            'requestId' => (string) $requestId,
+            'responseId' => 'cp_' . $requestId,
+            'responseTimeStamp' => date('YmdHis'),
+            'operation' => 'CP_NOTIFICATION',
+            'responseParam' => [
+                'status' => '0',
+                'statusCode' => '0000',
+                'description' => 'Success'
+            ]
+        ]);
     }
 
 
