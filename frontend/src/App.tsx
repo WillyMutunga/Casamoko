@@ -3664,7 +3664,7 @@ System.out.println(response.body());`}</pre>
             />
           )}
           {/* 2.1 SIDEBAR NAVIGATION PANEL */}
-          <aside className={`${sidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0 w-64 md:w-20'} fixed md:relative z-50 md:z-20 h-full aurora-sidebar backdrop-blur-2xl transition-all duration-300 flex flex-col overflow-hidden`}>
+          <aside className={`${sidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0 w-64 md:w-20'} fixed md:sticky top-0 left-0 z-50 md:z-20 h-screen shrink-0 aurora-sidebar backdrop-blur-2xl transition-all duration-300 flex flex-col overflow-hidden`}>
             <div className="h-1 w-full bg-gradient-to-r from-cyan-400 via-indigo-500 to-fuchsia-500 shrink-0" />
             <div className="h-16 flex items-center justify-between px-5 border-b border-indigo-500/25">
               <div className="flex items-center gap-3">
