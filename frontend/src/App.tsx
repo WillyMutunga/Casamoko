@@ -172,12 +172,23 @@ export default function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+
   const handleNavClick = (page: string) => {
     setCurrentPage(page);
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
     if (window.innerWidth < 768) {
       setSidebarOpen(false);
     }
   };
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [currentPage]);
 
   // Authentication State
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -3944,13 +3955,13 @@ System.out.println(response.body());`}</pre>
           </aside>
 
           {/* 2.2 MAIN BODY WORKSPACE CONTAINER */}
-          <main className="flex-1 flex flex-col min-w-0 w-full h-screen bg-darkBg relative overflow-y-auto overflow-x-hidden">
+          <main className="flex-1 flex flex-col min-w-0 w-full h-screen bg-darkBg relative overflow-hidden">
             <div className="absolute w-[380px] h-[380px] rounded-full bg-indigo-500/15 blur-3xl top-10 left-10 pointer-events-none"></div>
             <div className="absolute w-[420px] h-[420px] rounded-full bg-fuchsia-500/12 blur-3xl bottom-10 right-10 pointer-events-none"></div>
             <div className="absolute w-[320px] h-[320px] rounded-full bg-cyan-500/10 blur-3xl top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
 
             {/* Header Navbar */}
-            <header className="h-16 shrink-0 aurora-header backdrop-blur-xl flex items-center justify-between px-4 md:px-8 sticky top-0 z-30 w-full">
+            <header className="h-16 shrink-0 aurora-header backdrop-blur-xl flex items-center justify-between px-4 md:px-8 z-30 w-full">
               <div className="flex items-center gap-3 md:gap-4 flex-1 min-w-0">
                 <button 
                   onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -4086,7 +4097,7 @@ System.out.println(response.body());`}</pre>
             </header>
 
             {/* Interactive Quick-Action Ribbon */}
-            <div className="px-4 md:px-8 pt-4 pb-2 shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar z-10">
+            <div className="px-4 md:px-8 py-2.5 shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-indigo-500/15 bg-slate-950/35 backdrop-blur-md z-20">
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 shrink-0 mr-1">Quick Actions:</span>
               <button
                 onClick={() => { handleNavClick('inbox'); setInboxViewMode('live_feed'); }}
@@ -4190,7 +4201,7 @@ System.out.println(response.body());`}</pre>
             </div>
 
             {/* Scrollable Main Content Frame */}
-            <div className="flex-1 p-4 md:p-8 pb-24 md:pb-8 space-y-8 relative z-10 min-w-0 w-full">
+            <div ref={mainScrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 md:p-8 pb-24 md:pb-8 space-y-8 relative z-10 min-w-0 w-full">
 
               {/* --- SHARED SHORTCODE INCOME TRACKER (SUPER_ADMIN & CLIENT) --- */}
               {currentPage === 'income' && (user.role_tier === 'SUPER_ADMIN' || user.role_tier === 'CLIENT') && (() => {
@@ -10175,8 +10186,8 @@ System.out.println(response.body());`}</pre>
               </button>
             </nav>
 
-            {/* Dashboard App Sticky Footer Section */}
-            <footer className="hidden md:flex sticky bottom-0 left-0 right-0 w-full border-t border-slate-800/80 bg-slate-950/95 backdrop-blur-md py-3.5 px-6 text-center text-xs text-gray-400 flex-col sm:flex-row items-center justify-between gap-2 z-40 shrink-0 shadow-2xl mt-auto">
+            {/* Dashboard App Fixed Footer Section */}
+            <footer className="hidden md:flex shrink-0 w-full border-t border-slate-800/80 bg-slate-950/95 backdrop-blur-md py-3 px-6 text-center text-xs text-gray-400 flex-col sm:flex-row items-center justify-between gap-2 z-30 shadow-2xl">
               <p className="font-medium text-gray-300">
                 © {new Date().getFullYear()} <span className="text-white font-bold">Casamoko Contractors LTD</span>. All rights reserved.
               </p>
