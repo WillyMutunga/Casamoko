@@ -293,7 +293,7 @@ class ShortcodeController extends Controller
         } elseif ($payloadType !== 'PAYMENT' && $shortcodeText && $msisdn && trim((string) $messageText) !== '') {
             try {
                 $requestIp = $request->ip();
-                $this->processMO($shortcodeText, $msisdn, $messageText, $requestIp, null, $linkId);
+                $this->processMO($shortcodeText, $msisdn, $messageText, $requestIp, null, $linkId, $offerCode, $offerName, $chargeAmount);
             } catch (\Throwable $e) {
                 Log::error("processMO Error: " . $e->getMessage());
             }
@@ -315,7 +315,7 @@ class ShortcodeController extends Controller
 
 
 
-    protected function processMO($shortcodeText, $rawMsisdn, $messageText, $requestIp, $clientAccountFallback = null, $linkId = null)
+    protected function processMO($shortcodeText, $rawMsisdn, $messageText, $requestIp, $clientAccountFallback = null, $linkId = null, $offerCode = null, $offerName = null, $chargeAmount = null)
     {
         $msisdn = preg_replace('/[^0-9]/', '', $rawMsisdn);
         if (str_starts_with($msisdn, '0')) {
@@ -407,6 +407,17 @@ class ShortcodeController extends Controller
                 ->delete();
         }
 
+        $this->ensureIncomingBillingColumnsExist();
+
+        $isBillable = true;
+        if ($offerName && preg_match('/\bfree\b|ksh\s*0(\.0+)?\b|0\.00/i', (string) $offerName)) {
+            $isBillable = false;
+        } elseif ($chargeAmount !== null && (float) $chargeAmount <= 0) {
+            $isBillable = false;
+        } elseif ($offerCode && (string) $offerCode === '300000863') {
+            $isBillable = false;
+        }
+
         $incoming = IncomingMessage::create([
             'shortcode_id' => $shortcode->id,
             'keyword_id' => $keyword ? $keyword->id : null,
@@ -415,6 +426,9 @@ class ShortcodeController extends Controller
             'msisdn_hash' => $msisdnHash,
             'message' => $messageText,
             'link_id' => $linkId,
+            'offer_code' => $offerCode,
+            'offer_name' => $offerName,
+            'is_billable' => $isBillable,
             'is_read' => false,
             'is_archived' => false,
             'is_deleted' => false,
@@ -1286,11 +1300,48 @@ class ShortcodeController extends Controller
     }
 
     /**
-     * Income tracker: succeeded (paid) shortcode MOs aggregated per day since the first message.
+     * Ensure billing classification columns exist on incoming_messages (cached 24h).
+     */
+    private function ensureIncomingBillingColumnsExist(): void
+    {
+        if (\Illuminate\Support\Facades\Cache::get('casamoko_incoming_billing_cols_v1')) {
+            return;
+        }
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('incoming_messages')) {
+                $missingOfferCode = !\Illuminate\Support\Facades\Schema::hasColumn('incoming_messages', 'offer_code');
+                $missingOfferName = !\Illuminate\Support\Facades\Schema::hasColumn('incoming_messages', 'offer_name');
+                $missingBillable = !\Illuminate\Support\Facades\Schema::hasColumn('incoming_messages', 'is_billable');
+
+                if ($missingOfferCode || $missingOfferName || $missingBillable) {
+                    \Illuminate\Support\Facades\Schema::table('incoming_messages', function (\Illuminate\Database\Schema\Blueprint $table) use ($missingOfferCode, $missingOfferName, $missingBillable) {
+                        if ($missingOfferCode) {
+                            $table->string('offer_code', 64)->nullable();
+                        }
+                        if ($missingOfferName) {
+                            $table->string('offer_name', 160)->nullable();
+                        }
+                        if ($missingBillable) {
+                            $table->boolean('is_billable')->nullable()->index();
+                        }
+                    });
+                }
+            }
+            \Illuminate\Support\Facades\Cache::put('casamoko_incoming_billing_cols_v1', true, now()->addHours(24));
+        } catch (\Throwable $e) {
+            Log::warning("ensureIncomingBillingColumnsExist warning: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Income tracker: succeeded (paid) shortcode MOs aggregated per day since the paid offer started.
+     * Excludes free-offer messages (either before the paid offer start date or tagged is_billable = false).
      * SUPER_ADMIN sees all accounts; clients see only their own account.
      */
     public function incomeSummary(Request $request)
     {
+        $this->ensureIncomingBillingColumnsExist();
+
         $user = $request->user();
         $clientAccount = $user ? $user->clientAccount : null;
         $isSuperAdmin = $user && ($user->role_tier === 'SUPER_ADMIN' || ($clientAccount && $clientAccount->id === 1));
@@ -1298,21 +1349,37 @@ class ShortcodeController extends Controller
         $rate = (float) $request->query('rate', 1.50);
         if ($rate <= 0) $rate = 1.50;
 
-        $base = IncomingMessage::query();
+        $tz = 'Africa/Nairobi';
+        $sinceParam = (string) $request->query('since', '2026-12-03');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $sinceParam)) {
+            $sinceParam = '2026-12-03';
+        }
+        $sinceUtc = \Carbon\Carbon::createFromFormat('Y-m-d H:i:s', $sinceParam . ' 00:00:00', $tz)->setTimezone('UTC');
+
+        $allBase = IncomingMessage::query();
         if (!$isSuperAdmin) {
             if (!$clientAccount) {
                 return response()->json(['error' => 'TENANT_NOT_FOUND'], 403);
             }
-            $base->where('client_account_id', $clientAccount->id);
+            $allBase->where('client_account_id', $clientAccount->id);
         }
 
-        // Deleted/archived rows still represent charged (paid) messages, so they are counted.
+        $totalAll = (clone $allBase)->count();
+
+        // Only count paid/billable messages from the paid offer start date onward.
+        // Deleted/archived rows after the paid start date still represent charged messages, so they are counted.
+        $base = (clone $allBase)
+            ->where('created_at', '>=', $sinceUtc)
+            ->where(function ($q) {
+                $q->whereNull('is_billable')->orWhere('is_billable', true);
+            });
+
         $total = (clone $base)->count();
+        $excludedFree = max(0, $totalAll - $total);
         $first = (clone $base)->min('created_at');
         $last = (clone $base)->max('created_at');
         $uniqueSenders = (clone $base)->distinct('msisdn')->count('msisdn');
 
-        $tz = 'Africa/Nairobi';
         $daily = (clone $base)
             ->select(['created_at', 'msisdn'])
             ->orderBy('created_at')
@@ -1345,6 +1412,8 @@ class ShortcodeController extends Controller
         return response()->json([
             'status' => 'SUCCESS',
             'rate_kes' => $rate,
+            'paid_since' => $sinceParam,
+            'excluded_free_messages' => $excludedFree,
             'scope' => $isSuperAdmin ? 'ALL_ACCOUNTS' : 'OWN_ACCOUNT',
             'summary' => [
                 'total_messages' => $total,

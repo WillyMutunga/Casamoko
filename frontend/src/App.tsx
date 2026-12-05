@@ -251,6 +251,7 @@ export default function App() {
   const [incomeRate, setIncomeRate] = useState('1.50');
   const [incomeSharePct, setIncomeSharePct] = useState('100');
   const [incomeRange, setIncomeRange] = useState<'all' | '7' | '30'>('all');
+  const [incomeSince, setIncomeSince] = useState<string>(() => localStorage.getItem('casamoko_income_since') || '2026-12-03');
   
   // Auth Form State
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -868,20 +869,21 @@ export default function App() {
   }, [currentPage, user, token, fetchFailedMoAttempts]);
 
   // Income tracker fetch (super admin = all accounts, client = own account)
-  const fetchIncome = useCallback(async (rateVal?: string) => {
+  const fetchIncome = useCallback(async (rateVal?: string, sinceVal?: string) => {
     if (!token || !user) return;
     setIncomeLoading(true);
     try {
       const rate = parseFloat(rateVal ?? incomeRate) || 1.5;
+      const since = sinceVal ?? incomeSince;
       const path = user.role_tier === 'SUPER_ADMIN' ? '/messaging/admin/income' : '/shortcodes/income';
-      const res = await apiClient.get(`${path}?rate=${rate}`, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await apiClient.get(`${path}?rate=${rate}&since=${encodeURIComponent(since)}`, { headers: { Authorization: `Bearer ${token}` } });
       setIncomeData(res.data);
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Could not load income data');
     } finally {
       setIncomeLoading(false);
     }
-  }, [token, user, incomeRate]);
+  }, [token, user, incomeRate, incomeSince]);
 
   useEffect(() => {
     if (currentPage === 'income' && token && user) {
@@ -4253,12 +4255,12 @@ System.out.println(response.body());`}</pre>
                             </span>
                           </div>
                           <p className="text-xs text-slate-400 mt-1">
-                            Tracks revenue from all succeeded (billed) inbound shortcode messages since day one (including archived/deleted threads).
+                            Counts only billed shortcode messages from your paid offer start date onward (free-offer messages are excluded).
                           </p>
                           <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px] text-slate-400">
                             <span className="inline-flex items-center gap-1">
                               <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                              First SMS: <strong className="text-slate-200">{firstAt || 'No messages yet'}</strong>
+                              First Paid SMS: <strong className="text-slate-200">{firstAt || 'No paid messages yet'}</strong>
                             </span>
                             {lastAt && (
                               <span className="inline-flex items-center gap-1">
@@ -4266,12 +4268,33 @@ System.out.println(response.body());`}</pre>
                                 Latest SMS: <strong className="text-slate-200">{lastAt}</strong>
                               </span>
                             )}
+                            {typeof incomeData?.excluded_free_messages === 'number' && incomeData.excluded_free_messages > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 font-bold">
+                                {incomeData.excluded_free_messages.toLocaleString()} free/pre-paid SMS excluded
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
 
-                      {/* Tariff, Share %, Range & Actions */}
+                      {/* Paid Start Date, Tariff, Share %, Range & Actions */}
                       <div className="flex flex-wrap items-end gap-2.5">
+                        <div className="flex flex-col">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Paid Offer Since</label>
+                          <input
+                            type="date"
+                            value={incomeSince}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setIncomeSince(next);
+                              if (/^\d{4}-\d{2}-\d{2}$/.test(next)) {
+                                localStorage.setItem('casamoko_income_since', next);
+                                fetchIncome(incomeRate, next);
+                              }
+                            }}
+                            className="bg-slate-950/90 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+                          />
+                        </div>
                         <div className="flex flex-col">
                           <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Rate / SMS (KES)</label>
                           <input
@@ -4280,7 +4303,7 @@ System.out.println(response.body());`}</pre>
                             min="0"
                             value={incomeRate}
                             onChange={(e) => setIncomeRate(e.target.value)}
-                            onBlur={() => fetchIncome(incomeRate)}
+                            onBlur={() => fetchIncome(incomeRate, incomeSince)}
                             className="w-28 bg-slate-950/90 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
                           />
                         </div>
@@ -4316,7 +4339,7 @@ System.out.println(response.body());`}</pre>
                           ))}
                         </div>
                         <button
-                          onClick={() => fetchIncome(incomeRate)}
+                          onClick={() => fetchIncome(incomeRate, incomeSince)}
                           disabled={incomeLoading}
                           className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition-all"
                         >

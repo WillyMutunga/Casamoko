@@ -24,6 +24,9 @@ class IncomingMessage extends Model
         'is_archived',
         'is_deleted',
         'link_id',
+        'offer_code',
+        'offer_name',
+        'is_billable',
     ];
 
     /**
@@ -35,6 +38,7 @@ class IncomingMessage extends Model
         'is_read' => 'boolean',
         'is_archived' => 'boolean',
         'is_deleted' => 'boolean',
+        'is_billable' => 'boolean',
     ];
 
     /**
