@@ -3950,7 +3950,7 @@ System.out.println(response.body());`}</pre>
             <div className="absolute w-[320px] h-[320px] rounded-full bg-cyan-500/10 blur-3xl top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
 
             {/* Header Navbar */}
-            <header className="h-16 aurora-header backdrop-blur-xl flex items-center justify-between px-4 md:px-8 sticky top-0 z-30 w-full">
+            <header className="h-16 shrink-0 aurora-header backdrop-blur-xl flex items-center justify-between px-4 md:px-8 sticky top-0 z-30 w-full">
               <div className="flex items-center gap-3 md:gap-4 flex-1 min-w-0">
                 <button 
                   onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -4086,7 +4086,7 @@ System.out.println(response.body());`}</pre>
             </header>
 
             {/* Interactive Quick-Action Ribbon */}
-            <div className="px-4 md:px-8 pt-4 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar z-10">
+            <div className="px-4 md:px-8 pt-4 pb-2 shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar z-10">
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 shrink-0 mr-1">Quick Actions:</span>
               <button
                 onClick={() => { handleNavClick('inbox'); setInboxViewMode('live_feed'); }}
