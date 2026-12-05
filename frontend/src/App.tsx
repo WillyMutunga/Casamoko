@@ -2586,7 +2586,7 @@ const getChatDateHeader = (timestampStr: string) => {
 
 
   return (
-    <div className="min-h-screen bg-darkBg text-gray-100 flex font-sans">
+    <div className={`${isLoggedIn ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-darkBg text-gray-100 flex font-sans`}>
       <Toaster position="top-center" toastOptions={{ duration: 15000, error: { duration: 30000 }, style: { background: '#1e293b', color: '#fff' } }} />
       
       {/* 1. AUTH SCREEN PANEL */}      {/* 1. LANDING PAGE & AUTH MODAL */}
@@ -3897,7 +3897,7 @@ System.out.println(response.body());`}</pre>
           </aside>
 
           {/* 2.2 MAIN BODY WORKSPACE CONTAINER */}
-          <main className="flex-1 flex flex-col min-w-0 w-full bg-darkBg relative overflow-y-auto overflow-x-hidden">
+          <main className="flex-1 flex flex-col min-w-0 w-full h-screen bg-darkBg relative overflow-y-auto overflow-x-hidden">
             <div className="absolute w-[380px] h-[380px] rounded-full bg-indigo-500/15 blur-3xl top-10 left-10 pointer-events-none"></div>
             <div className="absolute w-[420px] h-[420px] rounded-full bg-fuchsia-500/12 blur-3xl bottom-10 right-10 pointer-events-none"></div>
             <div className="absolute w-[320px] h-[320px] rounded-full bg-cyan-500/10 blur-3xl top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
