@@ -1286,6 +1286,80 @@ class ShortcodeController extends Controller
     }
 
     /**
+     * Income tracker: succeeded (paid) shortcode MOs aggregated per day since the first message.
+     * SUPER_ADMIN sees all accounts; clients see only their own account.
+     */
+    public function incomeSummary(Request $request)
+    {
+        $user = $request->user();
+        $clientAccount = $user ? $user->clientAccount : null;
+        $isSuperAdmin = $user && ($user->role_tier === 'SUPER_ADMIN' || ($clientAccount && $clientAccount->id === 1));
+
+        $rate = (float) $request->query('rate', 1.50);
+        if ($rate <= 0) $rate = 1.50;
+
+        $base = IncomingMessage::query();
+        if (!$isSuperAdmin) {
+            if (!$clientAccount) {
+                return response()->json(['error' => 'TENANT_NOT_FOUND'], 403);
+            }
+            $base->where('client_account_id', $clientAccount->id);
+        }
+
+        // Deleted/archived rows still represent charged (paid) messages, so they are counted.
+        $total = (clone $base)->count();
+        $first = (clone $base)->min('created_at');
+        $last = (clone $base)->max('created_at');
+        $uniqueSenders = (clone $base)->distinct('msisdn')->count('msisdn');
+
+        $tz = 'Africa/Nairobi';
+        $daily = (clone $base)
+            ->select(['created_at', 'msisdn'])
+            ->orderBy('created_at')
+            ->get()
+            ->groupBy(function ($row) use ($tz) {
+                return \Carbon\Carbon::parse($row->created_at)->setTimezone($tz)->format('Y-m-d');
+            })
+            ->map(function ($rows, $date) use ($rate) {
+                return [
+                    'date' => $date,
+                    'messages' => $rows->count(),
+                    'unique_senders' => $rows->pluck('msisdn')->unique()->count(),
+                    'income_kes' => round($rows->count() * $rate, 2),
+                ];
+            })
+            ->values();
+
+        $topSenders = (clone $base)
+            ->selectRaw('msisdn, COUNT(*) as messages')
+            ->groupBy('msisdn')
+            ->orderByDesc('messages')
+            ->limit(10)
+            ->get()
+            ->map(fn($r) => [
+                'msisdn' => $r->msisdn,
+                'messages' => (int) $r->messages,
+                'income_kes' => round($r->messages * $rate, 2),
+            ]);
+
+        return response()->json([
+            'status' => 'SUCCESS',
+            'rate_kes' => $rate,
+            'scope' => $isSuperAdmin ? 'ALL_ACCOUNTS' : 'OWN_ACCOUNT',
+            'summary' => [
+                'total_messages' => $total,
+                'total_income_kes' => round($total * $rate, 2),
+                'unique_senders' => $uniqueSenders,
+                'first_message_at' => $first ? \Carbon\Carbon::parse($first)->setTimezone($tz)->format('Y-m-d H:i:s') : null,
+                'last_message_at' => $last ? \Carbon\Carbon::parse($last)->setTimezone($tz)->format('Y-m-d H:i:s') : null,
+                'active_days' => $daily->count(),
+            ],
+            'daily' => $daily,
+            'top_senders' => $topSenders,
+        ]);
+    }
+
+    /**
      * Ensure isolated shortcode_failed_attempts table exists (cached 24h).
      */
     private function ensureFailedAttemptsTableExists(): void

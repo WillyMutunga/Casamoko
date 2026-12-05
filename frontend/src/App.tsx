@@ -244,6 +244,13 @@ export default function App() {
   const [failedMoBackfilling, setFailedMoBackfilling] = useState(false);
   const [failedMoSearch, setFailedMoSearch] = useState('');
   const [failedMoErrorFilter, setFailedMoErrorFilter] = useState('ALL');
+
+  // Shortcode Income Tracker State (succeeded/paid MOs since launch)
+  const [incomeData, setIncomeData] = useState<any>(null);
+  const [incomeLoading, setIncomeLoading] = useState(false);
+  const [incomeRate, setIncomeRate] = useState('1.50');
+  const [incomeSharePct, setIncomeSharePct] = useState('100');
+  const [incomeRange, setIncomeRange] = useState<'all' | '7' | '30'>('all');
   
   // Auth Form State
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -859,6 +866,28 @@ export default function App() {
       fetchFailedMoAttempts();
     }
   }, [currentPage, user, token, fetchFailedMoAttempts]);
+
+  // Income tracker fetch (super admin = all accounts, client = own account)
+  const fetchIncome = useCallback(async (rateVal?: string) => {
+    if (!token || !user) return;
+    setIncomeLoading(true);
+    try {
+      const rate = parseFloat(rateVal ?? incomeRate) || 1.5;
+      const path = user.role_tier === 'SUPER_ADMIN' ? '/messaging/admin/income' : '/shortcodes/income';
+      const res = await apiClient.get(`${path}?rate=${rate}`, { headers: { Authorization: `Bearer ${token}` } });
+      setIncomeData(res.data);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Could not load income data');
+    } finally {
+      setIncomeLoading(false);
+    }
+  }, [token, user, incomeRate]);
+
+  useEffect(() => {
+    if (currentPage === 'income' && token && user) {
+      fetchIncome();
+    }
+  }, [currentPage, token, user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-scroll active chat or live broadcast feed when new messages arrive
   useEffect(() => {
@@ -3745,6 +3774,14 @@ System.out.println(response.body());`}</pre>
                     <AlertTriangle className={`w-5 h-5 shrink-0 ${currentPage === 'failed_mo' ? 'text-white' : 'text-rose-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Blocked / Failed MO</span>
                   </button>
+                  <button 
+                    onClick={() => handleNavClick('income')} 
+                    title="Shortcode Income Tracker"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'income' ? 'bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 text-white font-extrabold shadow-lg shadow-emerald-500/30 border-l-4 border-l-amber-300' : 'text-slate-300 hover:bg-emerald-500/15 hover:text-white'}`}
+                  >
+                    <Coins className={`w-5 h-5 shrink-0 ${currentPage === 'income' ? 'text-white' : 'text-emerald-400'}`} />
+                    <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Shortcode Income</span>
+                  </button>
                 </>
               )}
 
@@ -3832,6 +3869,14 @@ System.out.println(response.body());`}</pre>
                   >
                     <Wallet className={`w-5 h-5 shrink-0 ${currentPage === 'finance' ? 'text-white' : 'text-amber-400'}`} />
                     <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Wallet Ledger</span>
+                  </button>
+                  <button 
+                    onClick={() => handleNavClick('income')} 
+                    title="Shortcode Income Tracker"
+                    className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl font-medium transition-all ${currentPage === 'income' ? 'bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 text-white font-extrabold shadow-lg shadow-emerald-500/30 border-l-4 border-l-amber-300' : 'text-slate-300 hover:bg-emerald-500/15 hover:text-white'}`}
+                  >
+                    <Coins className={`w-5 h-5 shrink-0 ${currentPage === 'income' ? 'text-white' : 'text-emerald-400'}`} />
+                    <span className={`transition-all duration-300 overflow-hidden whitespace-nowrap ${sidebarOpen ? 'max-w-[200px] opacity-100 translate-x-0' : 'max-w-0 opacity-0 -translate-x-2'}`}>Shortcode Income</span>
                   </button>
                   <button 
                     onClick={() => handleNavClick('team')} 
@@ -3924,7 +3969,11 @@ System.out.println(response.body());`}</pre>
                             ? 'SMPP BIND CARRIER ROUTING'
                             : currentPage === 'reports'
                               ? 'DELIVERY REPORTING & ANALYTICS'
-                              : currentPage}
+                              : currentPage === 'income'
+                                ? 'SHORTCODE INCOME TRACKER'
+                                : currentPage === 'failed_mo'
+                                  ? 'BLOCKED / FAILED MO AUDIT'
+                                  : currentPage}
                 </h1>
               </div>
 
@@ -4075,6 +4124,19 @@ System.out.println(response.body());`}</pre>
                 <Send className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Send Campaign</span>
               </button>
+              {(user.role_tier === 'SUPER_ADMIN' || user.role_tier === 'CLIENT') && (
+                <button
+                  onClick={() => handleNavClick('income')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 transition-all ${
+                    currentPage === 'income'
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white border-emerald-300 shadow-md'
+                      : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Shortcode Income</span>
+                </button>
+              )}
               {user.role_tier === 'CLIENT' && (
                 <>
                   <button
@@ -4127,6 +4189,339 @@ System.out.println(response.body());`}</pre>
 
             {/* Scrollable Main Content Frame */}
             <div className="flex-1 p-4 md:p-8 pb-24 md:pb-8 space-y-8 relative z-10 min-w-0 w-full">
+
+              {/* --- SHARED SHORTCODE INCOME TRACKER (SUPER_ADMIN & CLIENT) --- */}
+              {currentPage === 'income' && (user.role_tier === 'SUPER_ADMIN' || user.role_tier === 'CLIENT') && (() => {
+                const rateNum = Math.max(0, parseFloat(incomeRate) || 0);
+                const sharePctNum = Math.min(100, Math.max(0, parseFloat(incomeSharePct) || 0));
+                const shareFactor = sharePctNum / 100;
+                const allDaily: { date: string; messages: number; unique_senders: number; income_kes: number }[] = incomeData?.daily || [];
+
+                const filteredDaily = (() => {
+                  if (incomeRange === 'all') return allDaily;
+                  const days = incomeRange === '7' ? 7 : 30;
+                  const cutoff = new Date();
+                  cutoff.setDate(cutoff.getDate() - (days - 1));
+                  const cutoffStr = cutoff.toISOString().slice(0, 10);
+                  return allDaily.filter(d => d.date >= cutoffStr);
+                })();
+
+                const dailyDesc = [...filteredDaily].sort((a, b) => (a.date < b.date ? 1 : -1));
+                const rangeMessages = incomeRange === 'all'
+                  ? (incomeData?.summary?.total_messages ?? 0)
+                  : filteredDaily.reduce((acc, d) => acc + d.messages, 0);
+                const rangeGrossKes = rangeMessages * rateNum;
+                const rangeNetKes = rangeGrossKes * shareFactor;
+                const rangeActiveDays = filteredDaily.length;
+                const uniqueSenders = incomeData?.summary?.unique_senders ?? 0;
+                const maxDayMsgs = Math.max(1, ...dailyDesc.map(d => d.messages));
+                const topSenders: { msisdn: string; messages: number; income_kes: number }[] = incomeData?.top_senders || [];
+                const firstAt = incomeData?.summary?.first_message_at;
+                const lastAt = incomeData?.summary?.last_message_at;
+
+                const exportIncomeCsv = () => {
+                  const header = ['Date', 'Succeeded SMS', 'Unique Listeners', `Gross Income (KES @ ${rateNum.toFixed(2)})`, `Net Share (${sharePctNum}% KES)`];
+                  const rows = dailyDesc.map(d => {
+                    const gross = d.messages * rateNum;
+                    const net = gross * shareFactor;
+                    return [d.date, d.messages, d.unique_senders, gross.toFixed(2), net.toFixed(2)];
+                  });
+                  const csv = [header.join(','), ...rows.map(r => r.join(','))].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `shortcode_income_${incomeRange}_${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  toast.success('Exported Shortcode Income CSV');
+                };
+
+                return (
+                  <div className="space-y-6 animate-fade-in-up">
+                    {/* Header & Interactive Controls */}
+                    <div className="glass-panel p-6 rounded-3xl border border-emerald-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                      <div className="flex items-start gap-4">
+                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 via-teal-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 shrink-0">
+                          <Coins className="w-6 h-6 text-white" />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-xl font-black text-white">Shortcode Income Tracker</h2>
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+                              {incomeData?.scope === 'ALL_ACCOUNTS' ? 'All Accounts' : 'Your Account'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 mt-1">
+                            Tracks revenue from all succeeded (billed) inbound shortcode messages since day one (including archived/deleted threads).
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px] text-slate-400">
+                            <span className="inline-flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                              First SMS: <strong className="text-slate-200">{firstAt || 'No messages yet'}</strong>
+                            </span>
+                            {lastAt && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                                Latest SMS: <strong className="text-slate-200">{lastAt}</strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Tariff, Share %, Range & Actions */}
+                      <div className="flex flex-wrap items-end gap-2.5">
+                        <div className="flex flex-col">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Rate / SMS (KES)</label>
+                          <input
+                            type="number"
+                            step="0.10"
+                            min="0"
+                            value={incomeRate}
+                            onChange={(e) => setIncomeRate(e.target.value)}
+                            onBlur={() => fetchIncome(incomeRate)}
+                            className="w-28 bg-slate-950/90 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+                          />
+                        </div>
+                        <div className="flex flex-col">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Your Share (%)</label>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            max="100"
+                            value={incomeSharePct}
+                            onChange={(e) => setIncomeSharePct(e.target.value)}
+                            className="w-24 bg-slate-950/90 border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+                          />
+                        </div>
+                        <div className="flex items-center bg-slate-950/80 border border-slate-800 rounded-xl p-1">
+                          {([
+                            { id: 'all', label: 'All Time' },
+                            { id: '30', label: '30 Days' },
+                            { id: '7', label: '7 Days' },
+                          ] as const).map(opt => (
+                            <button
+                              key={opt.id}
+                              onClick={() => setIncomeRange(opt.id)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                incomeRange === opt.id
+                                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          onClick={() => fetchIncome(incomeRate)}
+                          disabled={incomeLoading}
+                          className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition-all"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${incomeLoading ? 'animate-spin' : ''}`} />
+                          Refresh
+                        </button>
+                        <button
+                          onClick={exportIncomeCsv}
+                          disabled={dailyDesc.length === 0}
+                          className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-40 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition-all"
+                        >
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                          Export CSV
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 4 KPI Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                      <div className="glass-panel p-5 rounded-3xl border border-indigo-500/25 shadow-xl">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Succeeded SMS</span>
+                          <MessageSquare className="w-5 h-5 text-indigo-400" />
+                        </div>
+                        <div className="text-3xl font-black text-white font-mono">
+                          {incomeLoading && !incomeData ? '—' : rangeMessages.toLocaleString()}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5">
+                          Across <strong className="text-indigo-300">{rangeActiveDays}</strong> active {rangeActiveDays === 1 ? 'day' : 'days'} ({incomeRange === 'all' ? 'All Time' : `Last ${incomeRange}d`})
+                        </p>
+                      </div>
+
+                      <div className="glass-panel p-5 rounded-3xl border border-emerald-500/30 shadow-xl">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Gross Income</span>
+                          <Coins className="w-5 h-5 text-emerald-400" />
+                        </div>
+                        <div className="text-3xl font-black font-mono bg-gradient-to-r from-emerald-300 to-teal-200 bg-clip-text text-transparent">
+                          {incomeLoading && !incomeData ? '—' : `KES ${rangeGrossKes.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5">
+                          @ <strong className="text-emerald-300">KES {rateNum.toFixed(2)}</strong> per succeeded SMS
+                        </p>
+                      </div>
+
+                      <div className="glass-panel p-5 rounded-3xl border border-cyan-500/30 shadow-xl">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Your Net Share</span>
+                          <TrendingUp className="w-5 h-5 text-cyan-400" />
+                        </div>
+                        <div className="text-3xl font-black font-mono bg-gradient-to-r from-cyan-300 to-sky-200 bg-clip-text text-transparent">
+                          {incomeLoading && !incomeData ? '—' : `KES ${rangeNetKes.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5">
+                          Revenue share set to <strong className="text-cyan-300">{sharePctNum}%</strong>
+                        </p>
+                      </div>
+
+                      <div className="glass-panel p-5 rounded-3xl border border-amber-500/25 shadow-xl">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Unique Listeners</span>
+                          <Users className="w-5 h-5 text-amber-400" />
+                        </div>
+                        <div className="text-3xl font-black text-white font-mono">
+                          {incomeLoading && !incomeData ? '—' : uniqueSenders.toLocaleString()}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5">
+                          Avg <strong className="text-amber-300">{rangeActiveDays > 0 ? `KES ${(rangeNetKes / rangeActiveDays).toFixed(2)}` : 'KES 0.00'}</strong> / active day
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Daily Breakdown + Top Listeners */}
+                    <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+                      {/* Daily Income Bar Chart & Table */}
+                      <div className="xl:col-span-2 glass-panel p-6 rounded-3xl border border-slate-800/80 space-y-5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2.5">
+                            <BarChart2 className="w-5 h-5 text-emerald-400" />
+                            <h3 className="text-base font-black text-white">Daily Revenue Breakdown</h3>
+                          </div>
+                          <span className="text-xs text-slate-400 font-mono">
+                            {dailyDesc.length} {dailyDesc.length === 1 ? 'day' : 'days'} shown
+                          </span>
+                        </div>
+
+                        {dailyDesc.length === 0 ? (
+                          <div className="py-12 text-center text-slate-400 text-sm">
+                            {incomeLoading ? 'Loading shortcode income...' : 'No succeeded shortcode messages found in this timeframe.'}
+                          </div>
+                        ) : (
+                          <>
+                            {/* Compact visual bars for recent days */}
+                            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                              {dailyDesc.slice(0, 14).map(d => {
+                                const pct = Math.max(4, Math.round((d.messages / maxDayMsgs) * 100));
+                                const dayNet = d.messages * rateNum * shareFactor;
+                                return (
+                                  <div key={`bar-${d.date}`} className="flex items-center gap-3 text-xs">
+                                    <span className="w-24 font-mono text-slate-300 shrink-0">{d.date}</span>
+                                    <div className="flex-1 h-6 bg-slate-900/90 rounded-lg overflow-hidden border border-slate-800/80 relative">
+                                      <div
+                                        style={{ width: `${pct}%` }}
+                                        className="h-full bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 rounded-lg transition-all duration-500"
+                                      />
+                                      <span className="absolute inset-y-0 left-2.5 flex items-center text-[11px] font-bold text-white drop-shadow">
+                                        {d.messages.toLocaleString()} SMS
+                                      </span>
+                                    </div>
+                                    <span className="w-28 text-right font-mono font-bold text-emerald-300 shrink-0">
+                                      KES {dayNet.toFixed(2)}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {/* Detailed Table */}
+                            <div className="overflow-x-auto border border-slate-800/80 rounded-2xl">
+                              <table className="w-full text-left text-xs">
+                                <thead className="bg-slate-900/90 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                                  <tr>
+                                    <th className="px-4 py-3 font-bold">Date (EAT)</th>
+                                    <th className="px-4 py-3 font-bold text-right">Succeeded SMS</th>
+                                    <th className="px-4 py-3 font-bold text-right">Unique Senders</th>
+                                    <th className="px-4 py-3 font-bold text-right">Gross (KES)</th>
+                                    <th className="px-4 py-3 font-bold text-right">Net Share ({sharePctNum}%)</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-800/60">
+                                  {dailyDesc.map(d => {
+                                    const gross = d.messages * rateNum;
+                                    const net = gross * shareFactor;
+                                    return (
+                                      <tr key={d.date} className="hover:bg-slate-800/30 transition-colors">
+                                        <td className="px-4 py-3 font-mono font-bold text-slate-200">{d.date}</td>
+                                        <td className="px-4 py-3 font-mono text-right text-white font-bold">{d.messages.toLocaleString()}</td>
+                                        <td className="px-4 py-3 font-mono text-right text-slate-300">{d.unique_senders.toLocaleString()}</td>
+                                        <td className="px-4 py-3 font-mono text-right text-slate-200">KES {gross.toFixed(2)}</td>
+                                        <td className="px-4 py-3 font-mono text-right font-extrabold text-emerald-300">KES {net.toFixed(2)}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Top Contributing Listeners */}
+                      <div className="glass-panel p-6 rounded-3xl border border-slate-800/80 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2.5">
+                            <Users className="w-5 h-5 text-cyan-400" />
+                            <h3 className="text-base font-black text-white">Top Listeners (All Time)</h3>
+                          </div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Top 10</span>
+                        </div>
+
+                        {topSenders.length === 0 ? (
+                          <div className="py-10 text-center text-slate-400 text-xs">No listener data yet.</div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {topSenders.map((s, idx) => {
+                              const gross = s.messages * rateNum;
+                              const net = gross * shareFactor;
+                              return (
+                                <div
+                                  key={s.msisdn}
+                                  className="flex items-center justify-between p-3 rounded-2xl bg-slate-900/70 border border-slate-800/80 hover:border-emerald-500/40 transition-all"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black shrink-0 ${
+                                      idx === 0
+                                        ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
+                                        : idx === 1
+                                          ? 'bg-slate-400/20 text-slate-200 border border-slate-400/40'
+                                          : idx === 2
+                                            ? 'bg-orange-500/20 text-orange-300 border border-orange-400/40'
+                                            : 'bg-slate-800 text-slate-400'
+                                    }`}>
+                                      #{idx + 1}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-mono font-bold text-white truncate">{s.msisdn}</p>
+                                      <p className="text-[11px] text-slate-400">{s.messages.toLocaleString()} paid {s.messages === 1 ? 'SMS' : 'SMSs'}</p>
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <p className="text-xs font-mono font-extrabold text-emerald-300">KES {net.toFixed(2)}</p>
+                                    {sharePctNum < 100 && (
+                                      <p className="text-[10px] font-mono text-slate-400">Gross {gross.toFixed(2)}</p>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* ========================================== */}
               {/* ========================================== */}
@@ -9776,6 +10171,9 @@ System.out.println(response.body());`}</pre>
               { label: 'Shortcode Messenger (Threads)', desc: 'View two-way SMS conversations and send replies', tag: 'Inbox', run: () => { handleNavClick('inbox'); setInboxViewMode('threads'); } },
               { label: 'Dashboard Overview', desc: 'View live metrics, revenue, and activity', tag: 'Page', run: () => handleNavClick('dashboard') },
               { label: 'Bulk Campaigns & Queue', desc: 'Create, schedule, and monitor bulk SMS campaigns', tag: 'Messaging', run: () => handleNavClick('campaigns') },
+              ...(user.role_tier === 'SUPER_ADMIN' || user.role_tier === 'CLIENT' ? [
+                { label: 'Shortcode Income Tracker', desc: 'Track revenue from all succeeded shortcode SMS since day one', tag: 'Income', run: () => handleNavClick('income') },
+              ] : []),
               ...(user.role_tier === 'CLIENT' ? [
                 { label: 'Contacts & Blocklist', desc: 'Manage subscriber groups, CSV imports, and opt-outs', tag: 'Contacts', run: () => handleNavClick('contacts') },
                 { label: 'Delivery Analytics & Reports', desc: 'Inspect delivery rates and export CSV logs', tag: 'Analytics', run: () => handleNavClick('reports') },

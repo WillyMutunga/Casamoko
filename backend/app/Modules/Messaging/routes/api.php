@@ -275,6 +275,7 @@ Route::middleware(['auth:sanctum', 'tenant.active', 'admin.password.expiry', 'ro
     Route::post('/shortcodes/messages/archive', [ShortcodeController::class, 'archiveMessage']);
     Route::post('/shortcodes/messages/bulk-action', [ShortcodeController::class, 'bulkActionMessages']);
     Route::post('/shortcodes/threads/manage', [ShortcodeController::class, 'manageThread']);
+    Route::get('/shortcodes/income', [ShortcodeController::class, 'incomeSummary']);
 
     // Sender IDs (Section 5.5)
     Route::get('/sender-ids', [SenderIDController::class, 'index']);
@@ -604,6 +605,7 @@ Route::middleware(['auth:sanctum', 'tenant.active', 'admin.password.expiry', 'ro
         Route::post('/admin/routes/{id}/test', [\App\Modules\Messaging\Controllers\RouteController::class, 'test']);
 
         // SUPER_ADMIN ONLY: Isolated Blocked / Failed MO Charging Audit
+        Route::get('/admin/income', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'incomeSummary']);
         Route::get('/admin/failed-mo', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'adminListFailedAttempts']);
         Route::post('/admin/failed-mo/backfill', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'adminBackfillFailedAttempts']);
         Route::get('/admin/failed-mo/export', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'adminExportFailedAttempts']);
