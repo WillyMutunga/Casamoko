@@ -1,29 +1,34 @@
 <?php
 
-Route::get('/system/migrate', function (\Illuminate\Http\Request $request) {
-    if ($request->query('secret') !== 'upgrade123') {
-        return response()->json(['error' => 'UNAUTHORIZED'], 403);
-    }
-    try {
-        \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
-        return response()->json(['status' => 'SUCCESS', 'message' => 'Migrations ran successfully.', 'output' => \Illuminate\Support\Facades\Artisan::output()]);
-    } catch (\Exception $e) {
-        return response()->json(['error' => $e->getMessage()], 500);
-    }
-});
+use Illuminate\Support\Facades\Route;
+use App\Modules\Messaging\Controllers\QuickSendController;
+use App\Modules\Messaging\Controllers\CampaignController;
+use App\Modules\Messaging\Controllers\ShortcodeController;
+use App\Modules\Messaging\Controllers\SenderIDController;
 
-Route::get('/fix-sender-id', function() {
-    \Illuminate\Support\Facades\DB::table('sender_ids')->update(['sender_id' => \Illuminate\Support\Facades\DB::raw('UPPER(sender_id)')]);
-    return "All Sender IDs have been successfully updated to UPPERCASE! You can now go to Quick Send and use CASAMOKO.";
-});
+// Super Admin-only diagnostic, maintenance & recovery routes (locked down via Sanctum + role.admin)
+Route::middleware(['auth:sanctum', 'role.admin'])->group(function () {
+    Route::get('/system/migrate', function () {
+        try {
+            \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
+            return response()->json(['status' => 'SUCCESS', 'message' => 'Migrations ran successfully.', 'output' => \Illuminate\Support\Facades\Artisan::output()]);
+        } catch (\Exception $e) {
+            return response()->json(['error' => $e->getMessage()], 500);
+        }
+    });
 
-Route::get('/clear-cache', function() {
-    $out = [];
-    try { \Illuminate\Support\Facades\Artisan::call('optimize:clear'); $out[] = 'Laravel Cache Cleared'; } catch(\Exception $e) {}
-    try { \Illuminate\Support\Facades\Artisan::call('queue:restart'); $out[] = 'Queue Restarted'; } catch(\Exception $e) {}
-    if (function_exists('opcache_reset')) { opcache_reset(); $out[] = 'OPcache Reset'; }
-    return implode(' | ', $out);
-});
+    Route::get('/fix-sender-id', function() {
+        \Illuminate\Support\Facades\DB::table('sender_ids')->update(['sender_id' => \Illuminate\Support\Facades\DB::raw('UPPER(sender_id)')]);
+        return "All Sender IDs have been successfully updated to UPPERCASE! You can now go to Quick Send and use CASAMOKO.";
+    });
+
+    Route::get('/clear-cache', function() {
+        $out = [];
+        try { \Illuminate\Support\Facades\Artisan::call('optimize:clear'); $out[] = 'Laravel Cache Cleared'; } catch(\Exception $e) {}
+        try { \Illuminate\Support\Facades\Artisan::call('queue:restart'); $out[] = 'Queue Restarted'; } catch(\Exception $e) {}
+        if (function_exists('opcache_reset')) { opcache_reset(); $out[] = 'OPcache Reset'; }
+        return implode(' | ', $out);
+    });
 
 Route::get('/force-base-cost', function(\Illuminate\Http\Request $request) {
     $cost = $request->query('cost', 1.2);
@@ -232,12 +237,7 @@ Route::get('/test-safaricom-gateway', function () {
         ]);
     }
 });
-
-use Illuminate\Support\Facades\Route;
-use App\Modules\Messaging\Controllers\QuickSendController;
-use App\Modules\Messaging\Controllers\CampaignController;
-use App\Modules\Messaging\Controllers\ShortcodeController;
-use App\Modules\Messaging\Controllers\SenderIDController;
+}); // End Super Admin-only diagnostic & maintenance routes group
 
 // Secure client and campaign messaging endpoints group
 Route::middleware(['auth:sanctum', 'tenant.active', 'admin.password.expiry', 'role.client'])->group(function () {
@@ -319,15 +319,14 @@ Route::match(['get', 'post'], '/v1/shortcode/uat/trigger-payment', [\App\Modules
 Route::match(['get', 'post'], '/shortcode/payment', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'triggerPaymentRequest']);
 Route::match(['get', 'post'], '/v1/shortcode/payment', [\App\Modules\Messaging\Controllers\ShortcodeController::class, 'triggerPaymentRequest']);
 
+// Super Admin-only system recovery, audit & architecture routes (locked down via Sanctum + role.admin)
+Route::middleware(['auth:sanctum', 'role.admin'])->group(function () {
 Route::get('/system/debug-messages', function() {
     return \App\Modules\Messaging\Models\IncomingMessage::orderBy('id', 'desc')->take(5)->get();
 });
 
 // One-time idempotent recovery of missed Safaricom MO messages from laravel.log
 Route::get('/system/recover-mo-from-logs', function (\Illuminate\Http\Request $request) {
-    if ($request->query('secret') !== 'upgrade123') {
-        return response()->json(['error' => 'UNAUTHORIZED'], 403);
-    }
 
     $logFile = storage_path('logs/laravel.log');
     if (!file_exists($logFile)) {
@@ -473,9 +472,6 @@ Route::get('/system/recover-mo-from-logs', function (\Illuminate\Http\Request $r
 
 // Export 100% of blocked low-airtime (ErrorCode 4012 / Insufficient Funds) MO callbacks from entire laravel.log
 Route::get('/system/export-blocked-mo', function (\Illuminate\Http\Request $request) {
-    if ($request->query('secret') !== 'upgrade123') {
-        return response()->json(['error' => 'UNAUTHORIZED'], 403);
-    }
 
     $logFile = storage_path('logs/laravel.log');
     if (!file_exists($logFile)) {
@@ -589,6 +585,7 @@ Route::get('/system/setup-radio-architecture', function() {
     }
     return response()->json(['message' => 'System architecture upgraded to Option 2 successfully! 20606 is now Shared and you are now SUPER_ADMIN.']);
 });
+}); // End Super Admin-only system recovery & architecture routes group
 
 // Developer API Endpoints
 Route::middleware(['auth.api_key'])->prefix('v1')->group(function () {

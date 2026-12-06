@@ -409,6 +409,27 @@ class ShortcodeController extends Controller
 
         $this->ensureIncomingBillingColumnsExist();
 
+        // Deduplicate carrier webhook retries so paid messages are never double-counted
+        $duplicate = null;
+        if (!empty($linkId)) {
+            $duplicate = IncomingMessage::where('link_id', $linkId)
+                ->where('msisdn', $msisdn)
+                ->first();
+        }
+        if (!$duplicate) {
+            $duplicate = IncomingMessage::where('msisdn', $msisdn)
+                ->where('message', $messageText)
+                ->where('created_at', '>=', now()->subSeconds(30))
+                ->first();
+        }
+        if ($duplicate) {
+            Log::info("processMO: Skipped duplicate MO from {$msisdn} (existing #{$duplicate->id}, link_id=" . ($linkId ?: 'none') . ")");
+            return response()->json([
+                'status' => 'DUPLICATE_SKIPPED',
+                'incoming_id' => $duplicate->id,
+            ]);
+        }
+
         $isBillable = true;
         if ($offerName && preg_match('/\bfree\b|ksh\s*0(\.0+)?\b|0\.00/i', (string) $offerName)) {
             $isBillable = false;
