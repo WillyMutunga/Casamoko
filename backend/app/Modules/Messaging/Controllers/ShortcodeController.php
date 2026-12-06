@@ -1362,16 +1362,26 @@ class ShortcodeController extends Controller
     public function incomeSummary(Request $request)
     {
         $this->ensureIncomingBillingColumnsExist();
+        $this->ensureIncomeSettingsTableExists();
 
         $user = $request->user();
         $clientAccount = $user ? $user->clientAccount : null;
         $isSuperAdmin = $user && ($user->role_tier === 'SUPER_ADMIN' || ($clientAccount && $clientAccount->id === 1));
 
-        $rate = (float) $request->query('rate', 1.50);
+        $savedRow = $user
+            ? \Illuminate\Support\Facades\DB::table('shortcode_income_settings')->where('user_id', $user->id)->first()
+            : null;
+        $savedSettings = $savedRow ? [
+            'rate_kes' => (float) $savedRow->rate_kes,
+            'share_pct' => (float) $savedRow->share_pct,
+            'paid_since' => (string) $savedRow->paid_since,
+        ] : null;
+
+        $rate = (float) $request->query('rate', $savedSettings['rate_kes'] ?? 1.50);
         if ($rate <= 0) $rate = 1.50;
 
         $tz = 'Africa/Nairobi';
-        $sinceParam = (string) $request->query('since', '2026-12-03');
+        $sinceParam = (string) $request->query('since', $savedSettings['paid_since'] ?? '2026-12-03');
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $sinceParam)) {
             $sinceParam = '2026-12-03';
         }
@@ -1436,6 +1446,7 @@ class ShortcodeController extends Controller
             'paid_since' => $sinceParam,
             'excluded_free_messages' => $excludedFree,
             'scope' => $isSuperAdmin ? 'ALL_ACCOUNTS' : 'OWN_ACCOUNT',
+            'saved_settings' => $savedSettings,
             'summary' => [
                 'total_messages' => $total,
                 'total_income_kes' => round($total * $rate, 2),
@@ -1447,6 +1458,75 @@ class ShortcodeController extends Controller
             'daily' => $daily,
             'top_senders' => $topSenders,
         ]);
+    }
+
+    /**
+     * Persist per-user Shortcode Income Tracker settings (share %, rate KES, paid start date).
+     */
+    public function saveIncomeSettings(Request $request)
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['error' => 'UNAUTHORIZED'], 401);
+        }
+
+        $this->ensureIncomeSettingsTableExists();
+
+        $rate = (float) $request->input('rate_kes', 1.50);
+        if ($rate <= 0) $rate = 1.50;
+
+        $sharePct = (float) $request->input('share_pct', 100);
+        $sharePct = max(0, min(100, $sharePct));
+
+        $paidSince = (string) $request->input('paid_since', '2026-12-03');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $paidSince)) {
+            $paidSince = '2026-12-03';
+        }
+
+        \Illuminate\Support\Facades\DB::table('shortcode_income_settings')->updateOrInsert(
+            ['user_id' => $user->id],
+            [
+                'rate_kes' => round($rate, 2),
+                'share_pct' => round($sharePct, 2),
+                'paid_since' => $paidSince,
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
+
+        return response()->json([
+            'status' => 'SUCCESS',
+            'saved_settings' => [
+                'rate_kes' => round($rate, 2),
+                'share_pct' => round($sharePct, 2),
+                'paid_since' => $paidSince,
+            ],
+        ]);
+    }
+
+    /**
+     * Ensure shortcode_income_settings table exists (cached 24h).
+     */
+    private function ensureIncomeSettingsTableExists(): void
+    {
+        if (\Illuminate\Support\Facades\Cache::get('casamoko_income_settings_table_v1')) {
+            return;
+        }
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasTable('shortcode_income_settings')) {
+                \Illuminate\Support\Facades\Schema::create('shortcode_income_settings', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    $table->id();
+                    $table->unsignedBigInteger('user_id')->unique();
+                    $table->decimal('rate_kes', 10, 2)->default(1.50);
+                    $table->decimal('share_pct', 5, 2)->default(100.00);
+                    $table->string('paid_since', 10)->default('2026-12-03');
+                    $table->timestamps();
+                });
+            }
+            \Illuminate\Support\Facades\Cache::put('casamoko_income_settings_table_v1', true, now()->addHours(24));
+        } catch (\Throwable $e) {
+            Log::warning("ensureIncomeSettingsTableExists warning: " . $e->getMessage());
+        }
     }
 
     /**

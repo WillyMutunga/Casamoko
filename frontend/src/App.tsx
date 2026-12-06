@@ -259,10 +259,11 @@ export default function App() {
   // Shortcode Income Tracker State (succeeded/paid MOs since launch)
   const [incomeData, setIncomeData] = useState<any>(null);
   const [incomeLoading, setIncomeLoading] = useState(false);
-  const [incomeRate, setIncomeRate] = useState('1.50');
-  const [incomeSharePct, setIncomeSharePct] = useState('100');
+  const [incomeRate, setIncomeRate] = useState<string>(() => localStorage.getItem('casamoko_income_rate') || '1.50');
+  const [incomeSharePct, setIncomeSharePct] = useState<string>(() => localStorage.getItem('casamoko_income_share_pct') || '100');
   const [incomeRange, setIncomeRange] = useState<'all' | '7' | '30'>('all');
   const [incomeSince, setIncomeSince] = useState<string>(() => localStorage.getItem('casamoko_income_since') || '2026-12-03');
+  const incomeSettingsHydratedRef = useRef(false);
   
   // Auth Form State
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -879,6 +880,27 @@ export default function App() {
     }
   }, [currentPage, user, token, fetchFailedMoAttempts]);
 
+  // Save per-user income settings to localStorage + backend DB so they persist across sessions/devices
+  const saveIncomeSettings = useCallback(async (rateVal: string, shareVal: string, sinceVal: string) => {
+    const cleanRate = Math.max(0.01, parseFloat(rateVal) || 1.5);
+    const cleanShare = Math.min(100, Math.max(0, parseFloat(shareVal) || 0));
+    const cleanSince = /^\d{4}-\d{2}-\d{2}$/.test(sinceVal) ? sinceVal : '2026-12-03';
+    localStorage.setItem('casamoko_income_rate', String(cleanRate));
+    localStorage.setItem('casamoko_income_share_pct', String(cleanShare));
+    localStorage.setItem('casamoko_income_since', cleanSince);
+    if (!token || !user) return;
+    try {
+      const path = user.role_tier === 'SUPER_ADMIN' ? '/messaging/admin/income/settings' : '/shortcodes/income/settings';
+      await apiClient.post(path, {
+        rate_kes: cleanRate,
+        share_pct: cleanShare,
+        paid_since: cleanSince,
+      }, { headers: { Authorization: `Bearer ${token}` } });
+    } catch {
+      // localStorage already persisted as fallback
+    }
+  }, [token, user]);
+
   // Income tracker fetch (super admin = all accounts, client = own account)
   const fetchIncome = useCallback(async (rateVal?: string, sinceVal?: string) => {
     if (!token || !user) return;
@@ -889,6 +911,24 @@ export default function App() {
       const path = user.role_tier === 'SUPER_ADMIN' ? '/messaging/admin/income' : '/shortcodes/income';
       const res = await apiClient.get(`${path}?rate=${rate}&since=${encodeURIComponent(since)}`, { headers: { Authorization: `Bearer ${token}` } });
       setIncomeData(res.data);
+      const saved = res.data?.saved_settings;
+      if (saved && !incomeSettingsHydratedRef.current) {
+        incomeSettingsHydratedRef.current = true;
+        if (saved.share_pct !== undefined && saved.share_pct !== null) {
+          const shareStr = String(saved.share_pct);
+          setIncomeSharePct(shareStr);
+          localStorage.setItem('casamoko_income_share_pct', shareStr);
+        }
+        if (saved.rate_kes !== undefined && saved.rate_kes !== null) {
+          const rateStr = Number(saved.rate_kes).toFixed(2);
+          setIncomeRate(rateStr);
+          localStorage.setItem('casamoko_income_rate', rateStr);
+        }
+        if (saved.paid_since) {
+          setIncomeSince(saved.paid_since);
+          localStorage.setItem('casamoko_income_since', saved.paid_since);
+        }
+      }
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Could not load income data');
     } finally {
@@ -4299,7 +4339,7 @@ System.out.println(response.body());`}</pre>
                               const next = e.target.value;
                               setIncomeSince(next);
                               if (/^\d{4}-\d{2}-\d{2}$/.test(next)) {
-                                localStorage.setItem('casamoko_income_since', next);
+                                saveIncomeSettings(incomeRate, incomeSharePct, next);
                                 fetchIncome(incomeRate, next);
                               }
                             }}
@@ -4313,8 +4353,15 @@ System.out.println(response.body());`}</pre>
                             step="0.10"
                             min="0"
                             value={incomeRate}
-                            onChange={(e) => setIncomeRate(e.target.value)}
-                            onBlur={() => fetchIncome(incomeRate, incomeSince)}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setIncomeRate(next);
+                              localStorage.setItem('casamoko_income_rate', next);
+                            }}
+                            onBlur={() => {
+                              saveIncomeSettings(incomeRate, incomeSharePct, incomeSince);
+                              fetchIncome(incomeRate, incomeSince);
+                            }}
                             className="w-28 bg-slate-950/90 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
                           />
                         </div>
@@ -4326,7 +4373,12 @@ System.out.println(response.body());`}</pre>
                             min="0"
                             max="100"
                             value={incomeSharePct}
-                            onChange={(e) => setIncomeSharePct(e.target.value)}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setIncomeSharePct(next);
+                              localStorage.setItem('casamoko_income_share_pct', next);
+                            }}
+                            onBlur={() => saveIncomeSettings(incomeRate, incomeSharePct, incomeSince)}
                             className="w-24 bg-slate-950/90 border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
                           />
                         </div>
