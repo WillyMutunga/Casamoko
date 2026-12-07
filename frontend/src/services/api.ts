@@ -28,4 +28,21 @@ apiClient.interceptors.request.use((config) => {
   return Promise.reject(error);
 });
 
+// Auto-clear expired/revoked sessions on 401 Unauthorized
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const reqUrl: string = error?.config?.url || '';
+    const hadToken = Boolean(sessionStorage.getItem('casamoko_session_token'));
+    if (status === 401 && hadToken && !reqUrl.includes('/accounts/login')) {
+      sessionStorage.removeItem('casamoko_session_token');
+      sessionStorage.removeItem('casamoko_session_expires_at');
+      sessionStorage.removeItem('casamoko_session_last_activity');
+      window.dispatchEvent(new Event('casamoko:session-expired'));
+    }
+    return Promise.reject(error);
+  }
+);
+
 export default apiClient;

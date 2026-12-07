@@ -228,8 +228,16 @@ class AuthController extends Controller
             $user->refresh();
         }
 
-        // Generate authentication token
-        $token = $user->createToken('casamoko_session')->plainTextToken;
+        // Prune expired tokens and issue a time-bounded authentication token (default 8 hours)
+        $ttlMinutes = (int) config('sanctum.expiration', 480);
+        if ($ttlMinutes <= 0) {
+            $ttlMinutes = 480;
+        }
+        $expiresAt = now()->addMinutes($ttlMinutes);
+        $user->tokens()->where(function ($q) {
+            $q->whereNotNull('expires_at')->where('expires_at', '<', now());
+        })->delete();
+        $token = $user->createToken('casamoko_session', ['*'], $expiresAt)->plainTextToken;
 
         $resellerAccount = null;
         if ($user->role_tier === 'RESELLER' && $user->reseller_account_id) {
@@ -239,6 +247,8 @@ class AuthController extends Controller
         return response()->json([
             'status' => 'SUCCESS',
             'token' => $token,
+            'expires_at' => $expiresAt->toIso8601String(),
+            'ttl_minutes' => $ttlMinutes,
             'user' => [
                 'id' => $user->id,
                 'name' => $user->name,

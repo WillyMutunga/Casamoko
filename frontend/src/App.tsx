@@ -556,16 +556,85 @@ export default function App() {
     failed_sms: 0
   });
 
-  // Sync token from sessionStorage on boot
+  const SESSION_IDLE_MS = 2 * 60 * 60 * 1000; // 2 hours of inactivity forces re-login
+  const SESSION_DEFAULT_TTL_MS = 8 * 60 * 60 * 1000; // 8-hour hard cap matching Sanctum expiration
+
+  const clearLocalSession = useCallback((showNotice?: string) => {
+    sessionStorage.removeItem('casamoko_session_token');
+    sessionStorage.removeItem('casamoko_session_expires_at');
+    sessionStorage.removeItem('casamoko_session_last_activity');
+    setToken(null);
+    setUser(null);
+    setClientAccount(null);
+    setIsLoggedIn(false);
+    setAuthStatus('IDLE');
+    setTotpCode('');
+    setPassword('');
+    if (showNotice) {
+      toast.error(showNotice);
+      setShowAuthModal(true);
+    }
+  }, []);
+
+  // Sync token from sessionStorage on boot — reject stale/expired or idle sessions immediately
   useEffect(() => {
     const savedToken = sessionStorage.getItem('casamoko_session_token');
-    if (savedToken) {
+    const expiresAtRaw = sessionStorage.getItem('casamoko_session_expires_at');
+    const lastActivityRaw = sessionStorage.getItem('casamoko_session_last_activity');
+    const nowMs = Date.now();
+    const expiresAtMs = expiresAtRaw ? Number(expiresAtRaw) : 0;
+    const lastActivityMs = lastActivityRaw ? Number(lastActivityRaw) : 0;
+
+    const isExpired = !expiresAtMs || nowMs >= expiresAtMs;
+    const isIdleExpired = !lastActivityMs || (nowMs - lastActivityMs) >= SESSION_IDLE_MS;
+
+    if (savedToken && !isExpired && !isIdleExpired) {
+      sessionStorage.setItem('casamoko_session_last_activity', String(nowMs));
       setToken(savedToken);
       fetchProfile(savedToken);
     } else {
+      if (savedToken) {
+        sessionStorage.removeItem('casamoko_session_token');
+        sessionStorage.removeItem('casamoko_session_expires_at');
+        sessionStorage.removeItem('casamoko_session_last_activity');
+      }
       loadFallbackStates('CLIENT'); // Default preview
     }
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Enforce global 401 session-expiry, hard token expiry, and 2-hour inactivity logout while signed in
+  useEffect(() => {
+    if (!isLoggedIn) return;
+
+    const onServerExpired = () => {
+      clearLocalSession('Your session has expired. Please sign in again.');
+    };
+    window.addEventListener('casamoko:session-expired', onServerExpired);
+
+    const touchActivity = () => {
+      sessionStorage.setItem('casamoko_session_last_activity', String(Date.now()));
+    };
+    const activityEvents: (keyof WindowEventMap)[] = ['mousedown', 'keydown', 'touchstart', 'scroll'];
+    activityEvents.forEach((ev) => window.addEventListener(ev, touchActivity, { passive: true }));
+
+    const expiryTimer = window.setInterval(() => {
+      const nowMs = Date.now();
+      const expiresAtMs = Number(sessionStorage.getItem('casamoko_session_expires_at') || 0);
+      const lastActivityMs = Number(sessionStorage.getItem('casamoko_session_last_activity') || 0);
+      if ((expiresAtMs && nowMs >= expiresAtMs) || (lastActivityMs && (nowMs - lastActivityMs) >= SESSION_IDLE_MS)) {
+        if (token) {
+          apiClient.post('/accounts/logout').catch(() => {});
+        }
+        clearLocalSession('Session timed out due to inactivity or expiration. Please sign in again.');
+      }
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener('casamoko:session-expired', onServerExpired);
+      activityEvents.forEach((ev) => window.removeEventListener(ev, touchActivity));
+      window.clearInterval(expiryTimer);
+    };
+  }, [isLoggedIn, token, clearLocalSession]);
 
   // Sync actual backend resources if authenticated
   useEffect(() => {
@@ -1341,7 +1410,12 @@ const getChatDateHeader = (timestampStr: string) => {
         }
         setAuthError(data.message || null);
       } else if (data.status === 'SUCCESS' && data.token) {
+        const expiresAtMs = data.expires_at
+          ? new Date(data.expires_at).getTime()
+          : (Date.now() + SESSION_DEFAULT_TTL_MS);
         sessionStorage.setItem('casamoko_session_token', data.token);
+        sessionStorage.setItem('casamoko_session_expires_at', String(expiresAtMs));
+        sessionStorage.setItem('casamoko_session_last_activity', String(Date.now()));
         setToken(data.token);
         setUser(data.user);
         
@@ -1484,6 +1558,8 @@ const getChatDateHeader = (timestampStr: string) => {
       }
     }
     sessionStorage.removeItem('casamoko_session_token');
+    sessionStorage.removeItem('casamoko_session_expires_at');
+    sessionStorage.removeItem('casamoko_session_last_activity');
     setToken(null);
     setUser(null);
     setClientAccount(null);
